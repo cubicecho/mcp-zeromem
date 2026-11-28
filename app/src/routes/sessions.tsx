@@ -12,15 +12,16 @@ import { Button } from '@/components/ui/button';
 import { ScanSearch, Trash2 } from '@/components/ui/icons';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { formatCount, formatDateTime, formatRelativeTime } from '@/lib/format';
+import { formatAgo, formatCount, formatDateTime } from '@/lib/format';
 import { useForgetSession, useServerStatus, useSessions, useSessionTurns } from '@/lib/queries';
-import { toastApiError } from '@/lib/toast';
+import { useToasts } from '@/lib/toast';
 
 export const Route = createFileRoute('/sessions')({
   component: SessionsPage,
 });
 
 export function SessionsPage() {
+  const toasts = useToasts();
   const [scope, setScope] = useState('');
   const sessions = useSessions({ limit: 500, ...(scope ? { scope } : {}) });
   const status = useServerStatus();
@@ -36,7 +37,7 @@ export function SessionsPage() {
           setSelected(null);
         }
       },
-      onError: toastApiError,
+      onError: toasts.apiError,
     });
   };
 
@@ -98,7 +99,7 @@ export function SessionsPage() {
                         {formatDateTime(session.first_ts)}
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground" title={formatDateTime(session.last_ts)}>
-                        {formatRelativeTime(session.last_ts)}
+                        {formatAgo(session.last_ts, Date.now(), { style: 'narrow' })}
                       </TableCell>
                       {/* Clicks on these buttons, and in the confirm dialog React bubbles back through this
                           cell from its portal, must not select the row. */}

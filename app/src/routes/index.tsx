@@ -1,31 +1,16 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { CardLayout } from '@/components/card-layout';
 import { LoadError } from '@/components/load-state';
 import { EmbedderBanner } from '@/components/memory/embedder-banner';
 import { PageHeader } from '@/components/page-header';
+import { StatTile } from '@/components/stat-tile';
 import { Skeleton } from '@/components/ui/skeleton';
 import { GrowthCharts } from '@/components/viz/growth-charts';
-import { formatCount, formatUptime } from '@/lib/format';
+import { formatCount, formatDuration } from '@/lib/format';
 import { useServerStatus } from '@/lib/queries';
 
 export const Route = createFileRoute('/')({
   component: OverviewPage,
 });
-
-function StatCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  return (
-    <CardLayout
-      title={label}
-      headerClassName="text-sm text-muted-foreground"
-      contentSlot={
-        <>
-          <p className="text-3xl font-semibold tabular-nums">{value}</p>
-          {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
-        </>
-      }
-    />
-  );
-}
 
 export function OverviewPage() {
   const status = useServerStatus();
@@ -51,36 +36,36 @@ export function OverviewPage() {
       {data && (
         <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard label="Turns" value={formatCount(data.engine.turns)} />
-            <StatCard label="Sessions" value={formatCount(data.engine.sessions)} />
-            <StatCard
+            <StatTile label="Turns" value={formatCount(data.engine.turns)} />
+            <StatTile label="Sessions" value={formatCount(data.engine.sessions)} />
+            <StatTile
               label="Entities"
               value={formatCount(data.engine.entities)}
               hint={`${formatCount(data.engine.edges)} co-occurrence edges`}
             />
-            <StatCard
+            <StatTile
               label="Timeline"
               value={formatCount(data.engine.windows)}
               hint={`windows · ${formatCount(data.engine.episodes)} episodes`}
             />
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard
+            <StatTile
               label="Embeddings"
               value={formatCount(data.engine.embeddings)}
               hint={data.engine.embedder ?? 'no embedder'}
             />
-            <StatCard
+            <StatTile
               label="Generation"
               value={String(data.engine.generation)}
               hint={`schema v${data.engine.schema_version}`}
             />
-            <StatCard
+            <StatTile
               label="Uptime"
-              value={formatUptime(data.uptimeSeconds)}
+              value={formatDuration(data.uptimeSeconds)}
               hint={`v${data.version}${data.readOnly ? ' · read-only' : ''}`}
             />
-            <StatCard label="Auth" value={data.authEnabled ? 'token' : 'open'} hint="bearer token on /mcp and /api" />
+            <StatTile label="Auth" value={data.authEnabled ? 'token' : 'open'} hint="bearer token on /mcp and /api" />
           </div>
         </>
       )}

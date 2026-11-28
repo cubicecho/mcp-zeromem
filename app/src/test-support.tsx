@@ -9,6 +9,7 @@ import {
 } from '@tanstack/react-router';
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { ToastProvider } from '@/components/ui/toast';
 
 /**
  * Render a page component under a fresh QueryClient and a one-route memory
@@ -22,7 +23,11 @@ export function renderPage(ui: ReactNode, path = '/') {
   const pageRoute = createRoute({
     getParentRoute: () => rootRoute,
     path,
-    component: () => <QueryClientProvider client={client}>{ui}</QueryClientProvider>,
+    component: () => (
+      <QueryClientProvider client={client}>
+        <ToastProvider>{ui}</ToastProvider>
+      </QueryClientProvider>
+    ),
   });
   const router = createRouter({
     routeTree: rootRoute.addChildren([pageRoute]),

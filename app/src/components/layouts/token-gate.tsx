@@ -1,24 +1,36 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { type FormEvent, type ReactNode, useState } from 'react';
-import { CardLayout } from '@/components/card-layout';
+import { type FormEvent, useState } from 'react';
+import { CenteredCardLayout } from '@/components/centered-card-layout';
 import { FormField } from '@/components/form-field';
 import { PasswordInput } from '@/components/password-input';
 import { Button } from '@/components/ui/button';
+import { Code } from '@/components/ui/code';
 import { KeyRound } from '@/components/ui/icons';
 import { setToken, useNeedsAuth } from '@/lib/auth';
+import type { SlotNode } from '@/lib/utils';
+
+const TOKEN_FORM_ID = 'token-gate-form';
 
 /**
- * Renders its children normally; when any API call has come back 401 it swaps
- * in a token-entry screen. Submitting stores the token in localStorage and
- * refetches everything.
+ * Shows the app, or a token-entry screen once any API call has come back 401.
+ *
+ * @returns The app, or the screen asking for the token.
+ *
+ * @remarks
+ * Submitting stores the token in localStorage and refetches everything.
  */
-export function TokenGate({ children }: { children: ReactNode }) {
+export function TokenGate({
+  contentSlot,
+}: {
+  /** The app, shown while no call has been refused. */
+  contentSlot: SlotNode;
+}) {
   const needsAuth = useNeedsAuth();
   const queryClient = useQueryClient();
   const [value, setValue] = useState('');
 
   if (!needsAuth) {
-    return children;
+    return contentSlot;
   }
 
   const handleSubmit = (event: FormEvent) => {
@@ -33,36 +45,34 @@ export function TokenGate({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-4">
-      <CardLayout
-        className="w-full max-w-sm"
-        iconSlot={<KeyRound />}
-        title="Authentication required"
-        description={
-          <>
-            Enter the server token (from <code>MCP_ZEROMEM_TOKEN</code>).
-          </>
-        }
-        contentSlot={
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            <FormField
-              label="Token"
-              controlSlot={
-                <PasswordInput
-                  showLabel="Show token"
-                  hideLabel="Hide token"
-                  autoFocus
-                  autoComplete="current-password"
-                  value={value}
-                  onChange={(event) => setValue(event.target.value)}
-                  placeholder="Bearer token"
-                />
-              }
-            />
-            <Button type="submit" disabled={!value.trim()} content="Unlock" />
-          </form>
-        }
-      />
-    </div>
+    <CenteredCardLayout
+      level={1}
+      iconSlot={<KeyRound />}
+      title="Authentication required"
+      description={
+        <>
+          Enter the server token (from <Code>MCP_ZEROMEM_TOKEN</Code>).
+        </>
+      }
+      contentSlot={
+        <form id={TOKEN_FORM_ID} onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <FormField
+            label="Token"
+            controlSlot={
+              <PasswordInput
+                showLabel="Show token"
+                hideLabel="Hide token"
+                autoFocus
+                autoComplete="current-password"
+                value={value}
+                onChange={(event) => setValue(event.target.value)}
+                placeholder="Bearer token"
+              />
+            }
+          />
+        </form>
+      }
+      footerActionsSlot={<Button type="submit" form={TOKEN_FORM_ID} disabled={!value.trim()} content="Unlock" />}
+    />
   );
 }

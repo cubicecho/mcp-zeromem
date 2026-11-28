@@ -1,4 +1,4 @@
-import { Link } from '@tanstack/react-router';
+import { createLink, useLocation } from '@tanstack/react-router';
 import {
   BrainIcon,
   ChartScatterIcon,
@@ -8,23 +8,17 @@ import {
   WavesIcon,
   WaypointsIcon,
 } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { AppBarItem, Sidebar, SidebarItem, SidebarSection } from '@/components/sidebar';
+import { SidebarLayout } from '@/components/split-layout';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Activity,
-  List,
-  Lock as LockIcon,
-  Moon,
-  Search,
-  Settings as SettingsIcon,
-  Sparkles,
-  Sun,
-} from '@/components/ui/icons';
+import { Activity, List, Lock, Search, Settings as SettingsIcon, Sparkles } from '@/components/ui/icons';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ThemePicker } from '@/components/ui/theme-picker';
 import { clearToken, requireAuth } from '@/lib/auth';
 import { formatCount } from '@/lib/format';
 import { useServerStatus } from '@/lib/queries';
-import { isDark, setDark } from '@/lib/theme';
+import type { SlotNode } from '@/lib/utils';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Overview', icon: LayoutDashboardIcon },
@@ -40,126 +34,145 @@ const NAV_ITEMS = [
   { to: '/settings', label: 'Settings', icon: SettingsIcon },
 ] as const;
 
-function ThemeToggle() {
-  const [dark, setDarkState] = useState(isDark);
+/** A path the sidebar and the phone bar link to. */
+type NavTo = (typeof NAV_ITEMS)[number]['to'];
 
-  const toggle = () => {
-    setDark(!dark);
-    setDarkState(!dark);
-  };
+/** A sidebar row that is a router link. */
+const SidebarLink = createLink(SidebarItem);
+/** A phone-bar item that is a router link. */
+const BarLink = createLink(AppBarItem);
 
-  return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
-      iconSlot={dark ? <Sun /> : <Moon />}
-      onClick={toggle}
-    />
-  );
+/**
+ * Tells whether a place's nav item is lit for the current path.
+ *
+ * @param to - The place the item links to.
+ * @param pathname - The current location's path.
+ * @returns True when the path is the place or lies under it; Overview only for `/` itself.
+ */
+function isActive(to: NavTo, pathname: string): boolean {
+  if (to === '/') {
+    return pathname === '/';
+  }
+  // A whole segment, so `/sessions` lights for `/sessions/42` but `/eval` not for `/evaluate`.
+  return pathname === to || pathname.startsWith(`${to}/`);
 }
 
 /** Clears the stored bearer token and brings the token gate back — for shared machines. */
-function LockButton() {
-  const { data } = useServerStatus();
-
-  if (!data?.authEnabled) {
-    return null;
-  }
-
-  const lock = () => {
-    clearToken();
-    requireAuth();
-  };
-
-  return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label="Lock"
-      hint="Forget the stored token"
-      iconSlot={<LockIcon />}
-      onClick={lock}
-    />
-  );
+function lock() {
+  clearToken();
+  requireAuth();
 }
 
-function HeaderStatus() {
-  const { data, isPending } = useServerStatus();
-
-  if (isPending) {
-    return <Skeleton className="h-4 w-24" />;
-  }
-  if (!data) {
-    return null;
-  }
+/**
+ * The app's mark and name.
+ *
+ * @returns The brain mark beside the name, or the mark alone with the name for screen readers.
+ */
+function Brand({
+  compact = false,
+}: {
+  /** Keeps the name for screen readers only: the phone bar has no room for it beside the nav. */
+  compact?: boolean;
+}) {
   return (
-    <span className="text-sm text-muted-foreground">
-      <span className="font-medium text-foreground">{formatCount(data.engine.turns)}</span> turns in{' '}
-      <span className="font-medium text-foreground">{formatCount(data.engine.sessions)}</span> sessions
+    <span className="flex items-center gap-2 px-2 font-semibold">
+      <BrainIcon className="size-5" aria-hidden />
+      <span className={compact ? 'sr-only' : undefined}>mcp-zeromem</span>
     </span>
   );
 }
 
-function MobileNav() {
+/**
+ * What the store holds, at the foot of the sidebar, with a dot for whether the server answers.
+ *
+ * @returns A loading bar, "Server unreachable", or the turn and session counts.
+ */
+function ServerStatus() {
+  const { data, isPending } = useServerStatus();
+
+  if (isPending) {
+    return <Skeleton role="status" aria-label="Loading the server status" className="mx-2 my-1.5 h-4" />;
+  }
+
+  // The words say the same as the dot, so the dot is left unlabelled.
   return (
-    <nav className="flex items-center gap-1 md:hidden" aria-label="Main">
-      <BrainIcon className="mr-1 size-5" aria-hidden />
-      {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
-        <Link
-          key={to}
-          to={to}
-          aria-label={label}
-          activeOptions={{ exact: to === '/' }}
-          className="rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-          activeProps={{ className: 'rounded-md p-2 bg-accent text-accent-foreground' }}
-        >
-          <Icon className="size-4" />
-        </Link>
-      ))}
-      <LockButton />
-      <ThemeToggle />
-    </nav>
+    <output className="flex items-center gap-1.5 px-2 py-1.5 text-xs font-medium">
+      <Badge variant={data ? 'positive' : 'destructive'} />
+      {data
+        ? `${formatCount(data.engine.turns, 'turn')} in ${formatCount(data.engine.sessions, 'session')}`
+        : 'Server unreachable'}
+    </output>
   );
 }
 
-export function AppLayout({ children }: { children: ReactNode }) {
+/**
+ * The app's frame: the sidebar of places on a wide screen, a bar of them on a phone, and the page between.
+ *
+ * @returns The shell around the current page.
+ */
+export function AppLayout({
+  contentSlot,
+}: {
+  /** The page the current route draws. */
+  contentSlot: SlotNode;
+}) {
+  const { data: status } = useServerStatus();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const authEnabled = status?.authEnabled === true;
+
   return (
-    <div className="flex min-h-screen">
-      <aside className="hidden w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex">
-        <div className="flex items-center gap-2 px-4 py-4 font-semibold">
-          <BrainIcon className="size-5" />
-          mcp-zeromem
-        </div>
-        <nav className="flex flex-col gap-1 px-2">
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
-            <Link
-              key={to}
-              to={to}
-              activeOptions={{ exact: to === '/' }}
-              className="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-              activeProps={{
-                className:
-                  'flex items-center gap-2 rounded-md px-3 py-2 text-sm bg-sidebar-accent text-sidebar-accent-foreground font-medium',
-              }}
-            >
-              <Icon className="size-4" />
-              {label}
-            </Link>
-          ))}
-        </nav>
-        <div className="mt-auto flex items-center justify-end gap-1 px-4 py-3">
-          <LockButton />
-          <ThemeToggle />
-        </div>
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 items-center justify-between gap-2 border-b px-4 md:justify-end md:px-6">
-          <MobileNav />
-          <HeaderStatus />
-        </header>
-        <main className="flex-1 overflow-auto p-4 md:p-6">{children}</main>
-      </div>
-    </div>
+    <SidebarLayout
+      className="h-dvh"
+      sidebarPosition="start"
+      sidebarWidth="auto"
+      divider="none"
+      sidebarHideBelow="md"
+      sidebarSlot={
+        <Sidebar
+          label="mcp-zeromem"
+          headerSlot={<Brand />}
+          contentSlot={
+            <SidebarSection
+              as="nav"
+              label="Main"
+              contentSlot={NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+                <SidebarLink key={to} to={to} label={label} iconSlot={<Icon />} active={isActive(to, pathname)} />
+              ))}
+            />
+          }
+          footerSlot={
+            <>
+              <ServerStatus />
+              {authEnabled && <SidebarItem label="Lock" iconSlot={<Lock />} onClick={lock} />}
+              <ThemePicker variant="compact" />
+            </>
+          }
+        />
+      }
+      brandSlot={<Brand compact />}
+      navSlot={NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+        <BarLink key={to} to={to} label={label} iconSlot={<Icon />} active={isActive(to, pathname)} />
+      ))}
+      navLabel="Main"
+      // Eleven places already scroll on a phone, so the bar's line is the one figure, not the sentence.
+      status={status ? formatCount(status.engine.turns, 'turn') : undefined}
+      actionSlot={
+        <>
+          {authEnabled && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Lock"
+              hint="Forget the stored token"
+              onClick={lock}
+              iconSlot={<Lock />}
+            />
+          )}
+          <ThemePicker variant="compact" />
+        </>
+      }
+      // The pages bring no inset of their own, so main pads them and scrolls.
+      contentSlot={<main className="h-full min-h-0 overflow-y-auto p-4 md:p-6">{contentSlot}</main>}
+    />
   );
 }
