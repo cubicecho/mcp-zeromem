@@ -5,7 +5,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ChartCard } from '@/components/viz/chart-card';
 import { ColumnChart } from '@/components/viz/column-chart';
 import { LineChart, Sparkline } from '@/components/viz/line-chart';
-import { formatCount, formatUptime } from '@/lib/format';
+import { formatCount, formatDuration } from '@/lib/format';
 import { useHealth } from '@/lib/queries';
 
 function formatMinute(ms: number): string {
@@ -97,7 +97,7 @@ export function HealthCharts() {
           hint={`turns in ${formatCount(data.ingest.calls)} calls`}
           spark={<Sparkline values={series.map((m) => m.ingested)} slot={2} label="turns ingested per minute" />}
         />
-        <Stat label="Cold open" value={ms(data.open_ms)} hint={`up ${formatUptime(data.uptime_seconds)}`} />
+        <Stat label="Cold open" value={ms(data.open_ms)} hint={`up ${formatDuration(data.uptime_seconds)}`} />
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <ChartCard

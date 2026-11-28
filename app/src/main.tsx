@@ -2,9 +2,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRouter, RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { migrateThemePreference } from '@/components/ui/theme-preference';
 import { ApiRequestError } from '@/lib/api';
 import { routeTree } from './routeTree.gen';
 import './index.css';
+
+// The theme was stored under the app's own key before it moved onto cubeui's ThemePicker.
+void migrateThemePreference({ theme: ['mcp-zeromem-theme'] });
 
 const queryClient = new QueryClient({
   defaultOptions: {

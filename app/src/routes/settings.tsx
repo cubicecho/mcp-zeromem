@@ -11,7 +11,6 @@ import {
 import { createFileRoute } from '@tanstack/react-router';
 import { EraserIcon } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
-import { toast } from 'sonner';
 import { NumberField, SwitchField, useAppForm } from '@/components/app-form';
 import { CardLayout } from '@/components/card-layout';
 import { Combobox } from '@/components/combobox';
@@ -33,11 +32,13 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Check, Copy as CopyIcon, KeyRound, PlugZap, RefreshCw, Trash2, TriangleAlert } from '@/components/ui/icons';
+import { CopyButton } from '@/components/ui/copy-button';
+import { Check, KeyRound, PlugZap, RefreshCw, Trash2, TriangleAlert } from '@/components/ui/icons';
 import { Input } from '@/components/ui/input';
+import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiRequestError } from '@/lib/api';
-import { formatCount, formatDateTime, formatRelativeTime } from '@/lib/format';
+import { formatAgo, formatCount, formatDateTime } from '@/lib/format';
 import {
   useClearStore,
   useCuratorSettings,
@@ -51,7 +52,7 @@ import {
   useUpdateCuratorSettings,
   useUpdateDiscoverySettings,
 } from '@/lib/queries';
-import { toastApiError } from '@/lib/toast';
+import { useToasts } from '@/lib/toast';
 
 export const Route = createFileRoute('/settings')({
   component: SettingsPage,
@@ -126,6 +127,7 @@ export function SettingsPage() {
  * server probes the embedder first; if it still fails, nothing is dropped.
  */
 function ReembedAction({ settings, status }: { settings: EmbedderSettings; status: ServerStatus | undefined }) {
+  const toasts = useToasts();
   const reembed = useReembed();
   const vectors = status?.engine.embeddings ?? 0;
   const turns = status?.engine.turns ?? 0;
@@ -134,9 +136,9 @@ function ReembedAction({ settings, status }: { settings: EmbedderSettings; statu
   const confirm = () => {
     reembed.mutate(undefined, {
       onSuccess: (report) => {
-        toast.success(`Re-embedding with ${report.embedder}; ${formatCount(report.turns_to_embed)} turns queued.`);
+        toasts.success(`Re-embedding with ${report.embedder}; ${formatCount(report.turns_to_embed)} turns queued.`);
       },
-      onError: toastApiError,
+      onError: toasts.apiError,
     });
   };
 
@@ -171,6 +173,7 @@ const CLEAR_WORD = 'clear';
  * settings survive both.
  */
 function StoredData({ status, readOnly }: { status: ServerStatus; readOnly: boolean }) {
+  const toasts = useToasts();
   const [confirmingMemory, setConfirmingMemory] = useState(false);
   const [typed, setTyped] = useState('');
   const clear = useClearStore();
@@ -183,20 +186,20 @@ function StoredData({ status, readOnly }: { status: ServerStatus; readOnly: bool
   const clearVectors = () =>
     clear.mutate('embeddings', {
       onSuccess: (report) => {
-        toast.success(
+        toasts.success(
           `Cleared ${formatCount(report.vectors_removed)} vectors; ${formatCount(report.turns_to_embed)} turns queued for re-embedding.`,
         );
       },
-      onError: toastApiError,
+      onError: toasts.apiError,
     });
   const clearMemory = () =>
     clear.mutate('memory', {
       onSuccess: (report) => {
-        toast.success(
+        toasts.success(
           `Cleared ${formatCount(report.turns_removed)} turns from ${formatCount(report.sessions_removed)} sessions.`,
         );
       },
-      onError: toastApiError,
+      onError: toasts.apiError,
       onSettled: close,
     });
   const memoryLocked = typed.trim().toLowerCase() !== CLEAR_WORD;
@@ -297,7 +300,6 @@ function CurrentEmbedder({ settings, status }: { settings: EmbedderSettings; sta
   const turns = status?.engine.turns ?? 0;
   const backlog = settings.embedding_backlog;
   const done = Math.max(0, turns - backlog);
-  const percent = turns > 0 ? Math.round((done / turns) * 100) : 100;
   const spec = settings.spec;
   return (
     <div className="flex flex-col gap-3">
@@ -326,16 +328,12 @@ function CurrentEmbedder({ settings, status }: { settings: EmbedderSettings; sta
             <RefreshCw className="size-4 animate-spin" aria-hidden />
             Re-embedding · {formatCount(done)} of {formatCount(turns)} turns
           </p>
-          <div
-            role="progressbar"
-            aria-label="Re-embedding progress"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={percent}
-            className="h-2 w-full overflow-hidden rounded-full bg-muted"
-          >
-            <div className="h-full bg-[var(--viz-series-1)] transition-[width]" style={{ width: `${percent}%` }} />
-          </div>
+          <Progress
+            value={done}
+            max={turns}
+            label="Re-embedding progress"
+            valueLabel={`${formatCount(done)} of ${formatCount(turns)} turns`}
+          />
         </div>
       )}
     </div>
@@ -388,6 +386,7 @@ function describe(spec: EmbedderSpec): string {
 }
 
 function EmbedderForm({ settings, status }: { settings: EmbedderSettings; status: ServerStatus | undefined }) {
+  const toasts = useToasts();
   const [form, setForm] = useState<FormState>(() => fromSpec(settings.spec));
   const [probe, setProbe] = useState<EmbedderProbe | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
@@ -420,13 +419,13 @@ function EmbedderForm({ settings, status }: { settings: EmbedderSettings; status
   const confirmApply = () => {
     apply.mutate(request(), {
       onSuccess: (report) => {
-        toast.success(
+        toasts.success(
           report.vectors_kept
             ? `Embedder settings saved; ${report.embedder} keeps its vectors.`
             : `Switched to ${report.embedder}; ${formatCount(report.turns_to_embed)} turns queued for re-embedding.`,
         );
       },
-      onError: toastApiError,
+      onError: toasts.apiError,
     });
   };
 
@@ -643,7 +642,7 @@ function Curator({ readOnly }: { readOnly: boolean }) {
                   <>
                     Last run ended{' '}
                     <span title={formatDateTime(settings.data.last_run_at)}>
-                      {formatRelativeTime(settings.data.last_run_at)}
+                      {formatAgo(settings.data.last_run_at, Date.now(), { style: 'narrow' })}
                     </span>
                     ; the next one starts after turn <span className="font-mono">#{settings.data.cursor}</span>.
                   </>
@@ -664,6 +663,7 @@ function Curator({ readOnly }: { readOnly: boolean }) {
 }
 
 function CuratorToken({ settings, readOnly }: { settings: CuratorSettings; readOnly: boolean }) {
+  const toasts = useToasts();
   const generate = useGenerateCuratorToken();
   const update = useUpdateCuratorSettings();
   const [shown, setShown] = useState<string | null>(null);
@@ -678,11 +678,12 @@ function CuratorToken({ settings, readOnly }: { settings: CuratorSettings; readO
     expose_to_all: settings.expose_to_all,
   };
 
-  const onGenerate = () => generate.mutate(undefined, { onSuccess: (r) => setShown(r.token), onError: toastApiError });
+  const onGenerate = () =>
+    generate.mutate(undefined, { onSuccess: (r) => setShown(r.token), onError: toasts.apiError });
   const onClear = () =>
     update.mutate(
       { ...limits, token: null },
-      { onSuccess: () => toast.success('Curator token cleared.'), onError: toastApiError },
+      { onSuccess: () => toasts.success('Curator token cleared.'), onError: toasts.apiError },
     );
   const onSave = (event: FormEvent) => {
     event.preventDefault();
@@ -691,9 +692,9 @@ function CuratorToken({ settings, readOnly }: { settings: CuratorSettings; readO
       {
         onSuccess: () => {
           setCustom('');
-          toast.success('Curator token saved.');
+          toasts.success('Curator token saved.');
         },
-        onError: toastApiError,
+        onError: toasts.apiError,
       },
     );
   };
@@ -767,14 +768,11 @@ function CuratorToken({ settings, readOnly }: { settings: CuratorSettings; readO
           </AlertDialogHeader>
           <div className="flex gap-2">
             <Input readOnly value={shown ?? ''} className="font-mono" aria-label="Curator token" />
-            <Button
-              variant="outline"
+            <CopyButton
+              value={shown ?? ''}
               size="icon"
-              aria-label="Copy the token"
-              iconSlot={<CopyIcon />}
-              onClick={() => {
-                void navigator.clipboard?.writeText(shown ?? '').then(() => toast.success('Copied.'));
-              }}
+              label="Copy the token"
+              onError={() => toasts.error('Could not copy. Select the token and copy it by hand.')}
             />
           </div>
           <AlertDialogFooter>
@@ -802,6 +800,7 @@ function inRange(max: number) {
 }
 
 function CuratorLimits({ settings, readOnly }: { settings: CuratorSettings; readOnly: boolean }) {
+  const toasts = useToasts();
   const update = useUpdateCuratorSettings();
   const defaultValues: LimitValues = {
     perCall: settings.max_per_call,
@@ -822,7 +821,7 @@ function CuratorLimits({ settings, readOnly }: { settings: CuratorSettings; read
             brief_max_chars: value.briefMaxChars ?? settings.brief_max_chars,
             expose_to_all: value.exposeToAll,
           },
-          { onSuccess: () => toast.success('Curator settings saved.'), onError: toastApiError },
+          { onSuccess: () => toasts.success('Curator settings saved.'), onError: toasts.apiError },
         )
         .catch(() => {}),
   });
@@ -953,6 +952,7 @@ function NetworkDiscovery({ readOnly }: { readOnly: boolean }) {
 
 /** The advertise switch and its Save button; read-only servers show the switch disabled. */
 function DiscoveryForm({ settings, readOnly }: { settings: DiscoverySettings; readOnly: boolean }) {
+  const toasts = useToasts();
   const update = useUpdateDiscoverySettings();
   const form = useAppForm({
     defaultValues: { lanAdvertise: settings.lan_advertise },
@@ -962,8 +962,8 @@ function DiscoveryForm({ settings, readOnly }: { settings: DiscoverySettings; re
           { lan_advertise: value.lanAdvertise },
           {
             onSuccess: (saved) =>
-              toast.success(saved.lan_advertise ? 'Advertising on the local network.' : 'Stopped advertising.'),
-            onError: toastApiError,
+              toasts.success(saved.lan_advertise ? 'Advertising on the local network.' : 'Stopped advertising.'),
+            onError: toasts.apiError,
           },
         )
         .catch(() => {}),
