@@ -29,14 +29,35 @@ function bearerToken(header: string | undefined): string | undefined {
   return header?.match(/^Bearer\s+(.+)$/i)?.[1];
 }
 
-/** What an MCP caller may see: the curator scope adds the curation tools and prompt. */
-export type Scope = 'default' | 'curator';
+/**
+ * What an MCP caller may see: the curator scope adds the curation tools and
+ * prompt; the public scope, a caller with no valid token, may only discover.
+ */
+export type Scope = 'default' | 'curator' | 'public';
+
+/** The 2026-07-28 method a client opens with to learn the server's versions and capabilities. */
+const DISCOVER_METHOD = 'server/discover';
+
+/**
+ * Whether a parsed body is a `server/discover` request.
+ *
+ * @param body - The parsed JSON-RPC body.
+ * @returns True for a single request naming `server/discover`.
+ */
+export function isDiscoverRequest(body: unknown): boolean {
+  const isObject = typeof body === 'object' && body !== null && Array.isArray(body) === false;
+  return isObject && 'method' in body && body.method === DISCOVER_METHOD;
+}
 
 /**
  * Bearer-token middleware for /mcp that also sets `res.locals.scope`. The
  * curator token opens /mcp on its own and grants the curator scope; the main
  * token (or no auth at all) grants the default scope. The curator token is
  * read per request because it can change from the Settings page.
+ *
+ * `server/discover` is open without a token, as the Server Card is: it tells
+ * a client which versions and capabilities `/mcp` has, never what it holds.
+ * Such a caller gets the public scope.
  */
 export function createMcpAuthMiddleware(
   getAuth: () => AuthConfig,
@@ -52,11 +73,18 @@ export function createMcpAuthMiddleware(
         return;
       }
       const { enabled, token } = getAuth();
+      const isMainToken = provided !== undefined && token !== null && tokensEqual(provided, token);
+      const isRefused = enabled && isMainToken === false;
+      if (isRefused && isDiscoverRequest(req.body)) {
+        res.locals.scope = 'public' satisfies Scope;
+        next();
+        return;
+      }
       if (enabled && !token) {
         res.status(401).json({ error: 'Auth is enabled but no token is configured' });
         return;
       }
-      if (enabled && (!provided || !token || !tokensEqual(provided, token))) {
+      if (isRefused) {
         res.status(401).json({ error: 'Unauthorized' });
         return;
       }
