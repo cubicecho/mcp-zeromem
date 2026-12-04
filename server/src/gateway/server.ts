@@ -1,5 +1,6 @@
 import type { StoredTurn } from '@mcp-zeromem/shared';
-import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
+import { z } from 'zod';
 import type { Config } from '../config.ts';
 import type { ZeroMemEngine } from '../engine/index.ts';
 import { errorChainMessage } from '../errors.ts';
@@ -78,18 +79,15 @@ export function createGatewayServer(deps: GatewayDeps): McpServer {
   );
 
   for (const tool of allTools(deps)) {
-    // An empty raw shape still registers a schema that rejects a call carrying
-    // no `arguments` at all, so omit the schema entirely rather than declaring
-    // an empty one. (A tool whose arguments are all optional is called with
-    // `arguments: {}`, which is what clients send.)
-    const hasInputs = Object.keys(tool.inputSchema).length > 0;
     const isRead = tool.kind === 'read';
     server.registerTool(
       tool.name,
       {
         title: tool.title,
         description: tool.description,
-        ...(hasInputs ? { inputSchema: tool.inputSchema } : {}),
+        // SDK 2 validates `arguments ?? {}`, so a tool with no inputs takes an empty object
+        // schema and a call that carries no `arguments` at all still passes.
+        inputSchema: z.object(tool.inputSchema),
         annotations: {
           readOnlyHint: isRead,
           destructiveHint: tool.destructive ?? false,
@@ -101,7 +99,7 @@ export function createGatewayServer(deps: GatewayDeps): McpServer {
       },
       async (args: Record<string, unknown>) => {
         try {
-          const result = await tool.run(args ?? {});
+          const result = await tool.run(args);
           // A string is already the text the tool means to send (recall's `text` format).
           const text = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
           return { content: [{ type: 'text' as const, text }] };

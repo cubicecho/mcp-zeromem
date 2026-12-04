@@ -1,6 +1,5 @@
 import { type QueryResult, queryResultSchema, statsSchema } from '@mcp-zeromem/shared';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tempEngine, testConfig } from '../test-support.ts';
 import { createGatewayServer } from './server.ts';

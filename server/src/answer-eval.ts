@@ -3,8 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { ASKS, type Question, questionSchema, runAnswerEval, sample, summarise } from './answer-eval/eval.ts';
 import { loadConfig } from './config.ts';
 import { type AgentReport, runCurator } from './curator-agent/agent.ts';

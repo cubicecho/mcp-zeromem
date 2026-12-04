@@ -321,6 +321,11 @@ Both are public, with no token needed. They say whether `/mcp` needs a bearer
 token, but never carry one. Both come from
 [`@cubicecho/mcp-discovery`](https://github.com/cubicecho/mcp-discovery).
 
+`/mcp` itself answers the 2026-07-28 spec's `server/discover` without a token
+too: the protocol versions it speaks, its capabilities and its name. A caller
+with the token also gets the standing brief as `instructions`; one without it
+never does, and every other method still needs the token.
+
 **Advertise on the local network** (Settings → Network discovery, or
 `PUT /api/settings/discovery` with `{"lan_advertise": true}`; off by default)
 also announces the server over mDNS as an `_mcp._tcp` service, so it can be
@@ -471,8 +476,7 @@ as its task, and let it call the tools.
 
 ```ts
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 
 const url = 'http://memory-host:3200/mcp';
 const headers = { Authorization: `Bearer ${process.env.ZEROMEM_CURATOR_TOKEN}` };

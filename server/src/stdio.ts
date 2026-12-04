@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { loadConfig } from './config.ts';
 import { ZeroMemEngine } from './engine/index.ts';
 import { errorChainMessage } from './errors.ts';
@@ -33,8 +33,10 @@ async function main(): Promise<void> {
   const curator = config.curator || (await engine.curatorConfig()).expose_to_all;
   // Read once: a stdio process is one session, and the brief is what it starts with.
   const brief = await engine.brief(config.scope ?? '');
-  const server = createGatewayServer({ engine, config, curator, brief });
-  await server.connect(new StdioServerTransport());
+  // The SDK picks the era from the client's opening (`server/discover` or `initialize`) and builds one server for it.
+  serveStdio(() => createGatewayServer({ engine, config, curator, brief }), {
+    onerror: (err) => console.error(`[mcp] stdio error: ${errorChainMessage(err)}`),
+  });
   console.error(
     `mcp-zeromem stdio ready (store: ${config.dataDir}${config.readOnly ? ', read-only' : ''}${curator ? ', curator' : ''})`,
   );
