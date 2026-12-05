@@ -12,7 +12,7 @@ import type { LlmConfig } from './curator-agent/llm.ts';
 import { ZeroMemEngine } from './engine/index.ts';
 import { parseJsonl } from './engine/jsonl.ts';
 import { errorChainMessage } from './errors.ts';
-import { createGatewayServer } from './gateway/server.ts';
+import { createInProcessServer } from './gateway/server.ts';
 import { SERVER_VERSION } from './version.ts';
 
 /**
@@ -100,7 +100,7 @@ async function connect(engine: ZeroMemEngine, home: string, embedder: Embedder, 
     { transport: 'stdio' },
   );
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await createGatewayServer({ engine, config, curator }).connect(serverTransport);
+  await (await createInProcessServer({ engine, config, curator })).connect(serverTransport);
   const client = new Client({ name: 'mcp-zeromem-answer-eval', version: SERVER_VERSION });
   await client.connect(clientTransport);
   return client;

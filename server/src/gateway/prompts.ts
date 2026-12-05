@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import type { McpServer } from '@modelcontextprotocol/server';
+import type { McpServer } from '@cubicecho/mcp-host';
 import { z } from 'zod';
 
 /** Each prompt is a doc first; the prompt serves it verbatim so the two cannot drift. */

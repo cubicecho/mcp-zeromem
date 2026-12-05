@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { isKeylessDiscover } from '@cubicecho/mcp-host';
 import type { RequestHandler } from 'express';
 
 export interface AuthConfig {
@@ -35,29 +36,23 @@ function bearerToken(header: string | undefined): string | undefined {
  */
 export type Scope = 'default' | 'curator' | 'public';
 
-/** The 2026-07-28 method a client opens with to learn the server's versions and capabilities. */
-const DISCOVER_METHOD = 'server/discover';
-
-/**
- * Whether a parsed body is a `server/discover` request.
- *
- * @param body - The parsed JSON-RPC body.
- * @returns True for a single request naming `server/discover`.
- */
-export function isDiscoverRequest(body: unknown): boolean {
-  const isObject = typeof body === 'object' && body !== null && Array.isArray(body) === false;
-  return isObject && 'method' in body && body.method === DISCOVER_METHOD;
-}
-
 /**
  * Bearer-token middleware for /mcp that also sets `res.locals.scope`. The
  * curator token opens /mcp on its own and grants the curator scope; the main
  * token (or no auth at all) grants the default scope. The curator token is
  * read per request because it can change from the Settings page.
  *
- * `server/discover` is open without a token, as the Server Card is: it tells
- * a client which versions and capabilities `/mcp` has, never what it holds.
- * Such a caller gets the public scope.
+ * A single 2026-07-28 `server/discover` POST is open without a token, as the
+ * Server Card is (mcp-host's `isKeylessDiscover`): it tells a client which
+ * versions and capabilities `/mcp` has, never what it holds. A discover sent
+ * with a wrong token is still a discover and passes the same way. Such a
+ * caller gets the public scope. The check reads `req.body`, so this runs after
+ * `express.json()`. A 2025-era request, a batch, a GET and every other method
+ * still need the token.
+ *
+ * @param getAuth - The main token, and whether auth is on.
+ * @param getCuratorToken - The curator token, read per request.
+ * @returns The middleware.
  */
 export function createMcpAuthMiddleware(
   getAuth: () => AuthConfig,
@@ -75,7 +70,7 @@ export function createMcpAuthMiddleware(
       const { enabled, token } = getAuth();
       const isMainToken = provided !== undefined && token !== null && tokensEqual(provided, token);
       const isRefused = enabled && isMainToken === false;
-      if (isRefused && isDiscoverRequest(req.body)) {
+      if (isRefused && (await isKeylessDiscover(req))) {
         res.locals.scope = 'public' satisfies Scope;
         next();
         return;

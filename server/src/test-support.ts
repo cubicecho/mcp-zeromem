@@ -3,9 +3,14 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createMcpHttpHandler } from '@cubicecho/mcp-host';
+import type { BOTH_ERAS } from '@cubicecho/mcp-host/testing';
+import type { Client } from '@modelcontextprotocol/client';
+import type { Express } from 'express';
 import type { Config } from './config.ts';
 import type { LlmConfig, ToolSpec } from './curator-agent/llm.ts';
 import { ZeroMemEngine } from './engine/index.ts';
+import { createGatewayFactory, type GatewayDeps } from './gateway/server.ts';
 
 /**
  * Shared rigging for the tests. The house rule is "never mock the database",
@@ -41,6 +46,47 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     ...overrides,
   };
 }
+
+/** How a test reaches the gateway: one era's connect from `BOTH_ERAS`. */
+export type ConnectEra = (typeof BOTH_ERAS)[number][1];
+
+/**
+ * A client of the gateway on one protocol era, in-process through mcp-host's
+ * HTTP door, so both eras run the same factory `/mcp` and stdio serve.
+ *
+ * @param connect - The era's connect, from `BOTH_ERAS`.
+ * @param deps - What the gateway serves.
+ * @returns A connected client.
+ */
+export function gatewayClient(connect: ConnectEra, deps: GatewayDeps): Promise<Client> {
+  return connect(createMcpHttpHandler(createGatewayFactory(deps)));
+}
+
+/** An app listening on a free loopback port. */
+export interface Listening {
+  /** The absolute URL of its `/mcp`. */
+  mcpUrl: string;
+  close(): Promise<void>;
+}
+
+/**
+ * Listen on a free loopback port, so a test's MCP client goes through the auth guard and the route in front of the door.
+ *
+ * @param app - The app, from `buildApp`.
+ * @returns Its `/mcp` URL and a `close`.
+ */
+export async function listen(app: Express): Promise<Listening> {
+  const server = createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    mcpUrl: `http://127.0.0.1:${port}/mcp`,
+    close: () => new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
+  };
+}
+
+/** Sends an MCP test client's requests to a real port. */
+export const OVER_HTTP = { fetch: (request: Request): Promise<Response> => fetch(request) };
 
 export interface MockEmbeddingsServer {
   /** Base URL up to `/v1`, as an embedder spec wants it. */

@@ -1,6 +1,6 @@
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createGatewayServer } from '../gateway/server.ts';
+import { createInProcessServer } from '../gateway/server.ts';
 import { scriptedModel, tempEngine, testConfig } from '../test-support.ts';
 import { isRight, judgeAnswer, type Question, references, runAnswerEval, sample, summarise } from './eval.ts';
 
@@ -41,7 +41,7 @@ afterEach(async () => {
 async function reader(): Promise<Client> {
   const config = testConfig({ dataDir: rig.home, readOnly: true });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await createGatewayServer({ engine: rig.engine, config, curator: false }).connect(serverTransport);
+  await (await createInProcessServer({ engine: rig.engine, config, curator: false })).connect(serverTransport);
   const client = new Client({ name: 'test', version: '0' });
   await client.connect(clientTransport);
   return client;

@@ -1,8 +1,8 @@
+import { BOTH_ERAS } from '@cubicecho/mcp-host/testing';
 import { type QueryResult, queryResultSchema, statsSchema } from '@mcp-zeromem/shared';
-import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import type { Client } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { tempEngine, testConfig } from '../test-support.ts';
-import { createGatewayServer } from './server.ts';
+import { type ConnectEra, gatewayClient, tempEngine, testConfig } from '../test-support.ts';
 
 let rig: ReturnType<typeof tempEngine>;
 
@@ -14,14 +14,9 @@ afterEach(() => {
   rig.cleanup();
 });
 
-async function connectedClient(scope: string | null = null): Promise<Client> {
+async function connectedClient(connect: ConnectEra, scope: string | null = null): Promise<Client> {
   const config = testConfig({ dataDir: rig.home, scope });
-  const server = createGatewayServer({ engine: rig.engine, config });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  const client = new Client({ name: 'test', version: '0' });
-  await client.connect(clientTransport);
-  return client;
+  return gatewayClient(connect, { engine: rig.engine, config });
 }
 
 function textOf(result: Awaited<ReturnType<Client['callTool']>>): string {
@@ -45,9 +40,9 @@ async function recall(client: Client, args: Record<string, unknown>): Promise<Qu
 
 const sessionsOf = (result: QueryResult) => result.evidence.map((item) => item.turn.session_id).sort();
 
-describe('scopes over MCP', () => {
+describe.each(BOTH_ERAS)('scopes over MCP, %s era', (_era, connect) => {
   it('keeps two scopes apart on recall and searches both when none is named', async () => {
-    const client = await connectedClient();
+    const client = await connectedClient(connect);
     await remember(client, 'a', 'Maya owns billing on Atlas.', 'project:atlas');
     await remember(client, 'b', 'Ravi owns billing on Borealis.', 'project:borealis');
 
@@ -59,7 +54,7 @@ describe('scopes over MCP', () => {
   });
 
   it('reports the scope on a hit and leaves the field out of an unscoped one', async () => {
-    const client = await connectedClient();
+    const client = await connectedClient(connect);
     await remember(client, 'a', 'Maya owns billing on Atlas.', 'project:atlas');
     await remember(client, 'plain', 'Billing is owned by someone.');
 
@@ -75,10 +70,10 @@ describe('scopes over MCP', () => {
   });
 
   it('defaults reads and writes to ZEROMEM_SCOPE, and a blank scope opts out', async () => {
-    const open = await connectedClient();
+    const open = await connectedClient(connect);
     await remember(open, 'b', 'Ravi owns billing on Borealis.', 'project:borealis');
 
-    const atlas = await connectedClient('project:atlas');
+    const atlas = await connectedClient(connect, 'project:atlas');
     await remember(atlas, 'a', 'Maya owns billing on Atlas.');
     await remember(atlas, 'plain', 'Billing is owned by someone.', '');
 
@@ -88,7 +83,7 @@ describe('scopes over MCP', () => {
   });
 
   it('gives an ingest scope to the lines that name none', async () => {
-    const client = await connectedClient();
+    const client = await connectedClient(connect);
     const jsonl = [
       { session_id: 'a', speaker: 'user', text: 'Maya owns billing on Atlas.', ts: 1 },
       { session_id: 'b', speaker: 'user', text: 'Ravi owns billing on Borealis.', ts: 2, scope: 'project:borealis' },
@@ -103,7 +98,7 @@ describe('scopes over MCP', () => {
   });
 
   it('lists scopes in stats and filters the session list by one', async () => {
-    const client = await connectedClient();
+    const client = await connectedClient(connect);
     await remember(client, 'a', 'Maya owns billing on Atlas.', 'project:atlas');
     await remember(client, 'a2', 'Maya still owns billing on Atlas.', 'project:atlas');
     await remember(client, 'b', 'Ravi owns billing on Borealis.', 'project:borealis');
@@ -122,7 +117,7 @@ describe('scopes over MCP', () => {
   });
 
   it('reads a session whatever its scope unless asked to check it', async () => {
-    const client = await connectedClient('project:borealis');
+    const client = await connectedClient(connect, 'project:borealis');
     await remember(client, 'a', 'Maya owns billing on Atlas.', 'project:atlas');
 
     const read = await client.callTool({

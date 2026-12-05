@@ -1,10 +1,9 @@
+import { BOTH_ERAS } from '@cubicecho/mcp-host/testing';
 import { applyReportSchema, candidatePageSchema, queryResultSchema } from '@mcp-zeromem/shared';
-import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
-import request from 'supertest';
+import type { Client } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.ts';
-import { tempEngine, testConfig } from '../test-support.ts';
-import { createGatewayServer } from './server.ts';
+import { type ConnectEra, gatewayClient, listen, OVER_HTTP, tempEngine, testConfig } from '../test-support.ts';
 
 const ATLAS = 'project:atlas';
 const BRIEF = 'Maya Okafor owns the billing service on Heron.';
@@ -30,15 +29,10 @@ afterEach(() => {
   rig.cleanup();
 });
 
-async function connectedClient(scope: string | null = null, curator = false): Promise<Client> {
+async function connectedClient(connect: ConnectEra, scope: string | null = null, curator = false): Promise<Client> {
   const config = testConfig({ dataDir: rig.home, scope });
   const brief = await rig.engine.brief(scope ?? '');
-  const server = createGatewayServer({ engine: rig.engine, config, curator, brief });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  const client = new Client({ name: 'test', version: '0' });
-  await client.connect(clientTransport);
-  return client;
+  return gatewayClient(connect, { engine: rig.engine, config, curator, brief });
 }
 
 function json(result: Awaited<ReturnType<Client['callTool']>>): unknown {
@@ -56,11 +50,11 @@ function promptText(result: { messages: { content: unknown }[] }): string {
   return content?.text ?? '';
 }
 
-describe('the standing brief over MCP', () => {
+describe.each(BOTH_ERAS)('the standing brief over MCP, %s era', (_era, connect) => {
   it('is written by the curator, sent as instructions, read as a resource and never recalled', async () => {
-    expect((await connectedClient(ATLAS)).getInstructions()).toBeUndefined();
+    expect((await connectedClient(connect, ATLAS)).getInstructions()).toBeUndefined();
 
-    const curator = await connectedClient(null, true);
+    const curator = await connectedClient(connect, null, true);
     const page = candidatePageSchema.parse(
       json(await curator.callTool({ name: 'zeromem_curate_candidates', arguments: { kind: 'brief' } })),
     );
@@ -78,12 +72,12 @@ describe('the standing brief over MCP', () => {
     );
     expect(applied.results[0]).toMatchObject({ ok: true, op: 'brief', brief_id: expect.any(Number) });
 
-    const client = await connectedClient(ATLAS);
+    const client = await connectedClient(connect, ATLAS);
     const instructions = client.getInstructions() ?? '';
     expect(instructions).toContain(`Standing brief for scope ${ATLAS}`);
     expect(instructions.endsWith(BRIEF)).toBe(true);
     // Another scope's server says nothing, but any client can read a brief by URI.
-    const elsewhere = await connectedClient();
+    const elsewhere = await connectedClient(connect);
     expect(elsewhere.getInstructions()).toBeUndefined();
     expect(await resourceText(elsewhere, `zeromem://brief/${encodeURIComponent(ATLAS)}`)).toBe(BRIEF);
     expect(await resourceText(elsewhere, `zeromem://brief/${ATLAS}`)).toBe(BRIEF);
@@ -98,11 +92,11 @@ describe('the standing brief over MCP', () => {
     expect(recalled.evidence.map((e) => e.turn.kind ?? 'turn')).toEqual(['turn']);
 
     await curator.callTool({ name: 'zeromem_curate_undo', arguments: { run_id: 'r1' } });
-    expect((await connectedClient(ATLAS)).getInstructions()).toBeUndefined();
+    expect((await connectedClient(connect, ATLAS)).getInstructions()).toBeUndefined();
   });
 
   it('serves the brief procedure as a prompt, naming the scope when given one', async () => {
-    const curator = await connectedClient(null, true);
+    const curator = await connectedClient(connect, null, true);
     const sweep = await curator.getPrompt({ name: 'zeromem_curate_brief', arguments: {} });
     const text = promptText(sweep);
     expect(text).toContain('# Writing the standing brief');
@@ -111,28 +105,31 @@ describe('the standing brief over MCP', () => {
     expect(promptText(one)).toContain(`scope \`${ATLAS}\` only`);
   });
 
-  it('answers initialize on /mcp with the brief of ZEROMEM_SCOPE', async () => {
+  it('opens a session on /mcp with the brief of ZEROMEM_SCOPE', async () => {
     await rig.engine.curateApply('r1', 'tester', [
       { op: 'brief', scope: ATLAS, text: BRIEF, source_ids: [], reason: 'first brief' },
     ]);
-    const initialize = {
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'initialize',
-      params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '0' } },
+    const instructionsFor = async (scope: string | null) => {
+      const app = buildApp({
+        engine: rig.engine,
+        config: testConfig({ dataDir: rig.home, scope }),
+        appDistDir: '/nonexistent',
+      });
+      const served = await listen(app);
+      try {
+        const client = await connect(OVER_HTTP, {
+          url: served.mcpUrl,
+          headers: { authorization: 'Bearer test-token' },
+        });
+        const instructions = client.getInstructions();
+        await client.close();
+        return instructions;
+      } finally {
+        await served.close();
+      }
     };
-    const post = (scope: string | null) =>
-      request(
-        buildApp({ engine: rig.engine, config: testConfig({ dataDir: rig.home, scope }), appDistDir: '/nonexistent' }),
-      )
-        .post('/mcp')
-        .set('Authorization', 'Bearer test-token')
-        .set('Accept', 'application/json, text/event-stream')
-        .send(initialize);
 
-    const scoped = await post(ATLAS);
-    expect(scoped.status).toBe(200);
-    expect(scoped.body.result.instructions).toContain(BRIEF);
-    expect((await post(null)).body.result.instructions).toBeUndefined();
+    expect(await instructionsFor(ATLAS)).toContain(BRIEF);
+    expect(await instructionsFor(null)).toBeUndefined();
   });
 });

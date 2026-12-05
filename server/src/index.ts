@@ -2,10 +2,12 @@ import { hostname } from 'node:os';
 import { createAdvertiser } from '@cubicecho/mcp-discovery/mdns';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
+import { CuratorSettingsStore } from './curator.ts';
 import { DiscoverySettingsStore } from './discovery/settings.ts';
 import { EmbedWorker } from './engine/embed-worker.ts';
 import { ZeroMemEngine } from './engine/index.ts';
 import { errorChainMessage, errorMessage } from './errors.ts';
+import { createMcpGateway } from './gateway/routes.ts';
 
 async function main(): Promise<void> {
   const config = loadConfig(process.env, { transport: 'http' });
@@ -48,7 +50,9 @@ async function main(): Promise<void> {
     void advertiser.sync();
   };
 
-  const app = buildApp({ engine, config, worker, discoverySettings });
+  const curatorSettings = new CuratorSettingsStore(engine, config.curatorToken);
+  const mcp = createMcpGateway({ engine, config, curatorSettings });
+  const app = buildApp({ engine, config, worker, discoverySettings, curatorSettings, mcp });
   const onListen = () => {
     console.log(`mcp-zeromem listening on http://${host ?? 'localhost'}:${config.port} (store: ${config.dataDir})`);
     console.log(
@@ -90,7 +94,11 @@ async function main(): Promise<void> {
       .catch((err: unknown) => console.warn(`LAN discovery: could not stop advertising: ${errorMessage(err)}`))
       .finally(() => {
         httpServer.close(() => {
-          worker.stop().finally(() => process.exit(0));
+          // The door before the worker, so no in-flight exchange outlives what its tools use.
+          mcp
+            .close()
+            .catch((err: unknown) => console.warn(`[mcp] close failed: ${errorMessage(err)}`))
+            .finally(() => worker.stop().finally(() => process.exit(0)));
         });
       });
   };

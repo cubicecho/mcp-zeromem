@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { serveStdio } from '@modelcontextprotocol/server/stdio';
+import { serveStdio } from '@cubicecho/mcp-host/stdio';
 import { loadConfig } from './config.ts';
 import { ZeroMemEngine } from './engine/index.ts';
 import { errorChainMessage } from './errors.ts';
-import { createGatewayServer } from './gateway/server.ts';
+import { createGatewayFactory } from './gateway/server.ts';
 
 /**
  * stdio MCP entry point for local clients (Claude Code, Claude Desktop, …).
@@ -34,14 +34,19 @@ async function main(): Promise<void> {
   // Read once: a stdio process is one session, and the brief is what it starts with.
   const brief = await engine.brief(config.scope ?? '');
   // The SDK picks the era from the client's opening (`server/discover` or `initialize`) and builds one server for it.
-  serveStdio(() => createGatewayServer({ engine, config, curator, brief }), {
+  const stdio = serveStdio(createGatewayFactory({ engine, config, curator, brief }), {
     onerror: (err) => console.error(`[mcp] stdio error: ${errorChainMessage(err)}`),
   });
   console.error(
     `mcp-zeromem stdio ready (store: ${config.dataDir}${config.readOnly ? ', read-only' : ''}${curator ? ', curator' : ''})`,
   );
 
-  const shutdown = () => process.exit(0);
+  const shutdown = () => {
+    stdio
+      .close()
+      .catch((err: unknown) => console.error(`[mcp] stdio close failed: ${errorChainMessage(err)}`))
+      .finally(() => process.exit(0));
+  };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
 }

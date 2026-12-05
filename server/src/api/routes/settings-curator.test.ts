@@ -1,9 +1,10 @@
+import { BOTH_ERAS } from '@cubicecho/mcp-host/testing';
 import { curatorSettingsSchema, curatorTokenResponseSchema } from '@mcp-zeromem/shared';
 import type { Express } from 'express';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../../app.ts';
-import { tempEngine, testConfig } from '../../test-support.ts';
+import { listen, OVER_HTTP, tempEngine, testConfig } from '../../test-support.ts';
 
 const auth = { Authorization: 'Bearer test-token' };
 const CURATOR_TOKEN = 'curator-token-0123456789';
@@ -26,17 +27,37 @@ function app(overrides: Parameters<typeof testConfig>[0] = {}) {
   });
 }
 
-/** tools/list over /mcp with a bearer token; the names, or the status when refused. */
+/**
+ * tools/list over /mcp with a bearer token, on both protocol eras.
+ *
+ * @param server - The app under test.
+ * @param token - The bearer token to send.
+ * @returns The names, the same on both eras, or the status when the auth guard refuses the token.
+ */
 async function toolNames(server: Express, token: string): Promise<string[] | number> {
-  const res = await request(server)
+  const headers = { authorization: `Bearer ${token}` };
+  const guarded = await request(server)
     .post('/mcp')
-    .set('Authorization', `Bearer ${token}`)
-    .set('Accept', 'application/json, text/event-stream')
+    .set(headers)
     .send({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
-  if (res.status !== 200) {
-    return res.status;
+  const isRefused = guarded.status === 401;
+  if (isRefused) {
+    return guarded.status;
   }
-  return (res.body.result.tools as Array<{ name: string }>).map((t) => t.name);
+  const served = await listen(server);
+  try {
+    const perEra: string[][] = [];
+    for (const [, connect] of BOTH_ERAS) {
+      const client = await connect(OVER_HTTP, { url: served.mcpUrl, headers });
+      perEra.push((await client.listTools()).tools.map((tool) => tool.name));
+      await client.close();
+    }
+    const [modern, legacy] = perEra;
+    expect(legacy).toEqual(modern);
+    return modern ?? [];
+  } finally {
+    await served.close();
+  }
 }
 
 const hasCurator = (names: string[] | number) => Array.isArray(names) && names.includes('zeromem_curate_apply');

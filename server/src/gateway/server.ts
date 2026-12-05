@@ -1,5 +1,11 @@
+import {
+  createMcpServer,
+  type McpServer,
+  type McpServerFactory,
+  ProtocolEra,
+  ResourceTemplate,
+} from '@cubicecho/mcp-host';
 import type { StoredTurn } from '@mcp-zeromem/shared';
-import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Config } from '../config.ts';
 import type { ZeroMemEngine } from '../engine/index.ts';
@@ -67,17 +73,51 @@ export function allTools(deps: GatewayDeps): ToolDefinition[] {
   return deps.config.readOnly ? tools.filter((tool) => tool.kind === 'read') : tools;
 }
 
-/**
- * Build an MCP server. Cheap to construct — the engine is shared and opened
- * once — so the stateless HTTP route builds one per request and stdio builds
- * one per process.
- */
-export function createGatewayServer(deps: GatewayDeps): McpServer {
-  const server = new McpServer(
-    { name: 'mcp-zeromem', version: SERVER_VERSION },
-    deps.brief ? { instructions: briefInstructions(deps.brief) } : undefined,
-  );
+/** The name clients show for this server. */
+export const SERVER_NAME = 'mcp-zeromem';
 
+/**
+ * Describe the gateway once, as the factory the HTTP door and stdio build
+ * instances from. Building an instance is cheap (the engine is shared and
+ * opened once), so the HTTP door builds one per request.
+ *
+ * The factory reads nothing of the caller: a key-less `server/discover` is
+ * answered from it too. That is why it declares its capabilities rather than
+ * leaving them to the registrations, and why the brief, which is memory, is
+ * only ever passed in by a caller that holds a key.
+ *
+ * @param deps - The engine, the config, whether to serve the curator surface, and the brief to send as instructions.
+ * @returns The factory, for `createMcpHttpHandler`, `serveStdio` or an in-process connection.
+ */
+export function createGatewayFactory(deps: GatewayDeps): McpServerFactory {
+  return createMcpServer({
+    name: SERVER_NAME,
+    version: SERVER_VERSION,
+    ...(deps.brief ? { instructions: briefInstructions(deps.brief) } : {}),
+    capabilities: { tools: {}, resources: {}, ...(deps.curator ? { prompts: {} } : {}) },
+    register: (server) => registerGateway(server, deps),
+  });
+}
+
+/**
+ * Build one instance for an in-process client on an `InMemoryTransport`,
+ * which opens with the 2025-era handshake (the curator runner, the answer eval).
+ *
+ * @param deps - As for `createGatewayFactory`.
+ * @returns An instance to `connect` to the server end of the transport.
+ */
+export function createInProcessServer(deps: GatewayDeps): ReturnType<McpServerFactory> {
+  return createGatewayFactory(deps)({ era: ProtocolEra.Legacy });
+}
+
+/**
+ * Register the tools, the brief resource and, for the curator scope, the
+ * curator prompts on one fresh instance.
+ *
+ * @param server - The instance, fresh for each HTTP request or stdio connection.
+ * @param deps - What to serve.
+ */
+function registerGateway(server: McpServer, deps: GatewayDeps): void {
   for (const tool of allTools(deps)) {
     const isRead = tool.kind === 'read';
     server.registerTool(
@@ -132,6 +172,4 @@ export function createGatewayServer(deps: GatewayDeps): McpServer {
   if (deps.curator) {
     registerCuratorPrompts(server, { readOnly: deps.config.readOnly });
   }
-
-  return server;
 }

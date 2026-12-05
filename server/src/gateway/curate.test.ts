@@ -1,8 +1,8 @@
+import { BOTH_ERAS } from '@cubicecho/mcp-host/testing';
 import { applyReportSchema, curationRunsSchema, queryResultSchema, undoReportSchema } from '@mcp-zeromem/shared';
-import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import type { Client } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { tempEngine, testConfig } from '../test-support.ts';
-import { createGatewayServer } from './server.ts';
+import { type ConnectEra, gatewayClient, tempEngine, testConfig } from '../test-support.ts';
 
 let rig: ReturnType<typeof tempEngine>;
 
@@ -20,14 +20,9 @@ afterEach(() => {
   rig.cleanup();
 });
 
-async function connectedClient(curator: boolean, readOnly = false): Promise<Client> {
+async function connectedClient(connect: ConnectEra, curator: boolean, readOnly = false): Promise<Client> {
   const config = testConfig({ dataDir: rig.home, readOnly });
-  const server = createGatewayServer({ engine: rig.engine, config, curator });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  const client = new Client({ name: 'test', version: '0' });
-  await client.connect(clientTransport);
-  return client;
+  return gatewayClient(connect, { engine: rig.engine, config, curator });
 }
 
 function json(result: Awaited<ReturnType<Client['callTool']>>): unknown {
@@ -43,15 +38,15 @@ const CURATOR_TOOLS = [
   'zeromem_curate_undo',
 ];
 
-describe('curator scope', () => {
+describe.each(BOTH_ERAS)('curator scope, %s era', (_era, connect) => {
   it('serves the curator tools and prompt only to the curator scope', async () => {
-    const plain = await connectedClient(false);
+    const plain = await connectedClient(connect, false);
     const plainTools = (await plain.listTools()).tools.map((t) => t.name);
     expect(plainTools).toHaveLength(6);
     expect(plainTools.some((name) => name.startsWith('zeromem_curate'))).toBe(false);
     expect(plain.getServerCapabilities()?.prompts).toBeUndefined();
 
-    const curator = await connectedClient(true);
+    const curator = await connectedClient(connect, true);
     const tools = (await curator.listTools()).tools.map((t) => t.name);
     expect(tools).toEqual(expect.arrayContaining(CURATOR_TOOLS));
     expect(tools).toHaveLength(11);
@@ -66,7 +61,7 @@ describe('curator scope', () => {
   });
 
   it('keeps only the read tools under read-only', async () => {
-    const client = await connectedClient(true, true);
+    const client = await connectedClient(connect, true, true);
     const tools = (await client.listTools()).tools.map((t) => t.name).sort();
     expect(tools).toEqual([
       'zeromem_curate_candidates',
@@ -79,7 +74,7 @@ describe('curator scope', () => {
   });
 
   it('serves the playbook as the zeromem_curate prompt, with an optional focus', async () => {
-    const client = await connectedClient(true);
+    const client = await connectedClient(connect, true);
     const plain = await client.getPrompt({ name: 'zeromem_curate', arguments: {} });
     const text = promptText(plain);
     expect(text).toMatch(/^# Curator playbook/);
@@ -90,7 +85,7 @@ describe('curator scope', () => {
   });
 
   it('serves a procedure per focused job, each naming what this run is about', async () => {
-    const client = await connectedClient(true);
+    const client = await connectedClient(connect, true);
 
     const session = await client.getPrompt({
       name: 'zeromem_curate_session',
@@ -110,19 +105,19 @@ describe('curator scope', () => {
   });
 
   it('tells a read-only curator to report the actions instead of applying them', async () => {
-    const client = await connectedClient(true, true);
+    const client = await connectedClient(connect, true, true);
     const text = promptText(await client.getPrompt({ name: 'zeromem_curate', arguments: {} }));
     expect(text).toMatch(/## This server is read-only/);
     expect(text).toMatch(/reply\s+with the actions you would have applied/);
 
-    const writable = await connectedClient(true);
+    const writable = await connectedClient(connect, true);
     expect(promptText(await writable.getPrompt({ name: 'zeromem_curate', arguments: {} }))).not.toContain('read-only');
   });
 });
 
-describe('curator tools', () => {
+describe.each(BOTH_ERAS)('curator tools, %s era', (_era, connect) => {
   it('dry-runs, applies, hides from recall and undoes a run', async () => {
-    const client = await connectedClient(true);
+    const client = await connectedClient(connect, true);
     const actions = [{ op: 'hide', turn_ids: [2], reason: 'repeat of #1' }];
 
     const dry = applyReportSchema.parse(
@@ -169,7 +164,7 @@ describe('curator tools', () => {
 
   it('refuses turns younger than the minimum age, and batches over the per-call limit', async () => {
     await rig.engine.ingestTurn({ session_id: 'c', speaker: 'user', text: 'fresh', ts: Date.now(), uuid: 'u4' });
-    const client = await connectedClient(true);
+    const client = await connectedClient(connect, true);
     const young = applyReportSchema.parse(
       json(
         await client.callTool({
@@ -198,7 +193,7 @@ describe('curator tools', () => {
   });
 
   it('lists candidates and checks the read selector', async () => {
-    const client = await connectedClient(true);
+    const client = await connectedClient(connect, true);
     const page = json(await client.callTool({ name: 'zeromem_curate_candidates', arguments: { kind: 'duplicates' } }));
     expect(page).toMatchObject({ kind: 'duplicates' });
     const both = await client.callTool({ name: 'zeromem_curate_read', arguments: { turn_ids: [1], session_id: 'a' } });

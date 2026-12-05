@@ -1,19 +1,21 @@
+import { BOTH_ERAS } from '@cubicecho/mcp-host/testing';
 import { type QueryResult, queryResultSchema } from '@mcp-zeromem/shared';
-import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import type { Client } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { tempEngine, testConfig } from '../test-support.ts';
-import { createGatewayServer } from './server.ts';
+import { type ConnectEra, gatewayClient, tempEngine, testConfig } from '../test-support.ts';
 
 let rig: ReturnType<typeof tempEngine>;
 let client: Client;
 
-beforeEach(async () => {
+/**
+ * Open a store, connect a client on one era and remember the turns every test asks about.
+ *
+ * @param connect - The era's connect, from `BOTH_ERAS`.
+ * @returns Once the turns are stored.
+ */
+async function setUp(connect: ConnectEra): Promise<void> {
   rig = tempEngine();
-  const server = createGatewayServer({ engine: rig.engine, config: testConfig({ dataDir: rig.home }) });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  client = new Client({ name: 'test', version: '0' });
-  await client.connect(clientTransport);
+  client = await gatewayClient(connect, { engine: rig.engine, config: testConfig({ dataDir: rig.home }) });
   const stored = await client.callTool({
     name: 'zeromem_remember',
     arguments: {
@@ -26,11 +28,7 @@ beforeEach(async () => {
     },
   });
   expect(stored.isError).toBeFalsy();
-});
-
-afterEach(() => {
-  rig.cleanup();
-});
+}
 
 async function recall(args: Record<string, unknown>): Promise<string> {
   const result = await client.callTool({ name: 'zeromem_recall', arguments: args });
@@ -42,7 +40,13 @@ async function recall(args: Record<string, unknown>): Promise<string> {
 const parsed = async (args: Record<string, unknown>): Promise<QueryResult> =>
   queryResultSchema.parse(JSON.parse(await recall(args)));
 
-describe('abstention over MCP', () => {
+describe.each(BOTH_ERAS)('abstention over MCP, %s era', (_era, connect) => {
+  beforeEach(() => setUp(connect));
+
+  afterEach(() => {
+    rig.cleanup();
+  });
+
   it('declines a question about a name memory does not hold, and still shows the closest turns', async () => {
     const result = await parsed({ query: 'Who owns the billing service on Quill?' });
     expect(result.abstained?.missing).toEqual(['quill']);
