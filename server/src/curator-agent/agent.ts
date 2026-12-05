@@ -6,7 +6,7 @@ import {
   type ToolCallRequest,
   ToolIterationLimit,
 } from '@cubicecho/agent-core';
-import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import type { Client } from '@modelcontextprotocol/client';
 import type OpenAI from 'openai';
 import { errorChainMessage } from '../errors.ts';
 import { type LlmConfig, loopConfig, type ToolSpec, toolSpecs } from './llm.ts';

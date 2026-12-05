@@ -1,7 +1,6 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createGatewayServer } from '../gateway/server.ts';
+import { createInProcessServer } from '../gateway/server.ts';
 import { scriptedModel, tempEngine, testConfig } from '../test-support.ts';
 import { runCurator } from './agent.ts';
 import { loadAgentConfig } from './config.ts';
@@ -27,7 +26,7 @@ afterEach(async () => {
 
 async function connectedClient(curator = true, readOnly = false): Promise<Client> {
   const config = testConfig({ dataDir: rig.home, readOnly });
-  const server = createGatewayServer({ engine: rig.engine, config, curator });
+  const server = await createInProcessServer({ engine: rig.engine, config, curator });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: 'test', version: '0' });

@@ -1,9 +1,8 @@
+import { BOTH_ERAS } from '@cubicecho/mcp-host/testing';
 import { queryResultSchema, statsSchema } from '@mcp-zeromem/shared';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { Client } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { tempEngine, testConfig } from '../test-support.ts';
-import { createGatewayServer } from './server.ts';
+import { type ConnectEra, gatewayClient, tempEngine, testConfig } from '../test-support.ts';
 
 let rig: ReturnType<typeof tempEngine>;
 
@@ -15,14 +14,13 @@ afterEach(() => {
   rig.cleanup();
 });
 
-async function connectedClient(readOnly = false, sessionId: string | null = null): Promise<Client> {
+async function connectedClient(
+  connect: ConnectEra,
+  readOnly = false,
+  sessionId: string | null = null,
+): Promise<Client> {
   const config = testConfig({ dataDir: rig.home, readOnly, sessionId });
-  const server = createGatewayServer({ engine: rig.engine, config });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  const client = new Client({ name: 'test', version: '0' });
-  await client.connect(clientTransport);
-  return client;
+  return gatewayClient(connect, { engine: rig.engine, config });
 }
 
 function textOf(result: Awaited<ReturnType<Client['callTool']>>): string {
@@ -30,9 +28,9 @@ function textOf(result: Awaited<ReturnType<Client['callTool']>>): string {
   return content.find((c) => c.type === 'text')?.text ?? '';
 }
 
-describe('gateway server', () => {
+describe.each(BOTH_ERAS)('gateway server, %s era', (_era, connect) => {
   it('lists zeromem_stats with read-only annotations', async () => {
-    const client = await connectedClient();
+    const client = await connectedClient(connect);
     const { tools } = await client.listTools();
     const stats = tools.find((t) => t.name === 'zeromem_stats');
     expect(stats?.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
@@ -40,14 +38,14 @@ describe('gateway server', () => {
 
   it('answers zeromem_stats with the store counts', async () => {
     await rig.engine.ingestTurn({ session_id: 's', speaker: 'user', text: 'hello' });
-    const client = await connectedClient();
+    const client = await connectedClient(connect);
     const result = await client.callTool({ name: 'zeromem_stats', arguments: {} });
     expect(result.isError).toBeFalsy();
     expect(statsSchema.parse(JSON.parse(textOf(result)))).toMatchObject({ turns: 1, sessions: 1 });
   });
 
   it('lists the six tools, and only the read tools when read-only', async () => {
-    const all = await (await connectedClient()).listTools();
+    const all = await (await connectedClient(connect)).listTools();
     expect(all.tools.map((t) => t.name).sort()).toEqual([
       'zeromem_forget_session',
       'zeromem_ingest',
@@ -59,7 +57,7 @@ describe('gateway server', () => {
     const forget = all.tools.find((t) => t.name === 'zeromem_forget_session');
     expect(forget?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
 
-    const readOnly = await (await connectedClient(true)).listTools();
+    const readOnly = await (await connectedClient(connect, true)).listTools();
     expect(readOnly.tools.map((t) => t.name).sort()).toEqual([
       'zeromem_read_session',
       'zeromem_recall',
@@ -68,7 +66,7 @@ describe('gateway server', () => {
   });
 
   it('remembers, recalls and forgets', async () => {
-    const client = await connectedClient();
+    const client = await connectedClient(connect);
     const remembered = await client.callTool({
       name: 'zeromem_remember',
       arguments: {
@@ -117,7 +115,7 @@ describe('gateway server', () => {
       { session_id: 'current', speaker: 'user', text: 'Kenji Morimoto owns the edge cache on Basalt.', ts: 1 },
       { session_id: 'earlier', speaker: 'user', text: 'Kenji Morimoto owns the edge cache on Basalt.', ts: 2 },
     ]);
-    const client = await connectedClient(false, 'current');
+    const client = await connectedClient(connect, false, 'current');
     const recalled = await client.callTool({
       name: 'zeromem_recall',
       arguments: { query: 'who owns the edge cache?' },
@@ -135,7 +133,7 @@ describe('gateway server', () => {
         ts: Date.UTC(2026, 8, 10),
       },
     ]);
-    const client = await connectedClient();
+    const client = await connectedClient(connect);
     const recalled = await client.callTool({
       name: 'zeromem_recall',
       arguments: { query: 'who owns the billing service on Heron?', format: 'text' },
@@ -159,7 +157,7 @@ describe('gateway server', () => {
       { session_id: 'a', speaker: 'assistant', text: 'Maya Okafor owns the billing service on Heron.', ts: 2000 },
       { session_id: 'a', speaker: 'assistant', text: 'She is away until Tuesday.', ts: 3000 },
     ]);
-    const client = await connectedClient();
+    const client = await connectedClient(connect);
     const args = { query: 'who owns the billing service on Heron?', context: 1 };
 
     const text = textOf(await client.callTool({ name: 'zeromem_recall', arguments: { ...args, format: 'text' } }));
@@ -181,7 +179,7 @@ describe('gateway server', () => {
       { session_id: 'a', speaker: 'assistant', text: 'second', ts: 2000 },
       { session_id: 'b', speaker: 'user', text: 'elsewhere', ts: 3000 },
     ]);
-    const client = await connectedClient();
+    const client = await connectedClient(connect);
 
     const whole = await client.callTool({
       name: 'zeromem_read_session',
@@ -215,7 +213,7 @@ describe('gateway server', () => {
   });
 
   it('ingests JSONL, reporting the bad lines, and refuses a path outside the data dir', async () => {
-    const client = await connectedClient();
+    const client = await connectedClient(connect);
     const jsonl = ['{"session_id":"j","speaker":"user","text":"line one"}', 'garbage'].join('\n');
     const result = JSON.parse(textOf(await client.callTool({ name: 'zeromem_ingest', arguments: { jsonl } })));
     expect(result).toMatchObject({ indexed: 1, duplicates: 0, rejected: 1 });
@@ -227,7 +225,7 @@ describe('gateway server', () => {
   });
 
   it('keeps the listing within the size budget', async () => {
-    const client = await connectedClient();
+    const client = await connectedClient(connect);
     const { tools } = await client.listTools();
     for (const tool of tools) {
       expect(JSON.stringify(tool).length).toBeLessThan(100_000);

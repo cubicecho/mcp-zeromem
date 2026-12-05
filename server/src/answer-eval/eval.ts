@@ -1,5 +1,5 @@
 import { AgentLoopError, askJson, FinishReason, runAgentLoop, ToolIterationLimit } from '@cubicecho/agent-core';
-import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import type { Client } from '@modelcontextprotocol/client';
 import { z } from 'zod';
 import { relay } from '../curator-agent/agent.ts';
 import { endpointOf, type LlmConfig, loopConfig, type ToolSpec, toolSpecs } from '../curator-agent/llm.ts';

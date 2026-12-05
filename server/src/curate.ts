@@ -1,14 +1,12 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client, InMemoryTransport, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { loadConfig } from './config.ts';
 import { runCurator } from './curator-agent/agent.ts';
 import { loadAgentConfig } from './curator-agent/config.ts';
 import { ZeroMemEngine } from './engine/index.ts';
 import { errorChainMessage } from './errors.ts';
-import { createGatewayServer } from './gateway/server.ts';
+import { createInProcessServer } from './gateway/server.ts';
 import { SERVER_VERSION } from './version.ts';
 
 /**
@@ -105,7 +103,7 @@ async function main(): Promise<number> {
       followRemote: false,
     });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    await createGatewayServer({ engine, config, curator: true }).connect(serverTransport);
+    await (await createInProcessServer({ engine, config, curator: true })).connect(serverTransport);
     await client.connect(clientTransport);
     console.error(`curating ${config.dataDir} with ${agent.llm.model}${config.readOnly ? ' (read-only)' : ''}`);
   }

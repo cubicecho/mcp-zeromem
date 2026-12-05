@@ -14,7 +14,7 @@ Two toolchains, one repo. Cargo workspace: `crates/zeromem-core` (the engine + `
 `crates/zeromem-harness` (the seeded corpus generator, its labeled queries and the retrieval
 metrics; the engine's tests depend on it, never the reverse), `crates/zeromem-node` (the napi-rs
 addon, published into the npm workspace as `@mcp-zeromem/native`). npm workspaces: `shared/` (zod DTOs — the contract), `crates/zeromem-node`,
-`server/` (Express 5 + MCP SDK), `app/` (React + Vite + shadcn/ui).
+`server/` (Express 5 + `@cubicecho/mcp-host`), `app/` (React + Vite + shadcn/ui).
 
 ## Clean-room policy
 
@@ -69,7 +69,7 @@ docker compose up        # ./data mounted at /data, port 3200 on the host
 | **Every addon method is `async`** | Runs on the libuv threadpool via `spawn_blocking`; the event loop never waits on SQLite or an embedding forward pass. |
 | **`serde_json::Value` across the boundary, zod on the TS side** | The addon's `.d.ts` is hand-written and unchecked; `server/src/engine/` validates every result with the `shared/` schemas so a renamed Rust field fails at the first call, not in a UI card. |
 | **rusqlite `bundled`, WAL** | No system libsqlite3 in the image; WAL so the server, `zm` hooks and a stdio session can share one file. |
-| **Stateless Streamable HTTP** | A fresh `McpServer` per request; nothing session-scoped, nothing to reap. |
+| **Stateless Streamable HTTP through `@cubicecho/mcp-host`** | One door for both protocol eras; a fresh `McpServer` per request from a cached factory; nothing session-scoped, nothing to reap. No `@modelcontextprotocol/*` server package is listed here: mcp-host re-exports what the server needs. `@modelcontextprotocol/client` stays a dependency because the curator runner and the answer eval drive their own `Client`. |
 | **Node 26 type stripping** | `server/` and `shared/` run as `.ts` in dev; `tsc` emits `server/dist` for prod — so **use `.ts` extensions in all relative imports** there. |
 
 ## Key conventions
@@ -197,8 +197,9 @@ the previous is in force again, with no flag to maintain. `Filter::keeps` drops 
 view and `store::latest_ts` skips them, or a brief stamped "now" would move the recency reference
 and with it every score; `tests/brief.rs` holds both. Its sources live only in the action payload.
 `brief_max_chars` in `curator_config` is enforced in `plan()`. Hosts read it with `zm brief`
-(a SessionStart hook), the MCP `instructions` (`gateway/routes.ts` reads it only for an
-`initialize` request, so `createGatewayServer` stays synchronous) and the `zeromem://brief/{scope}`
+(a SessionStart hook), the MCP `instructions` (`gateway/routes.ts` reads it only for the opening
+exchange, `initialize` or `server/discover`, and only for a caller with a token; instructions are fixed
+per mcp-host factory, so it keeps the factory of the last brief it saw) and the `zeromem://brief/{scope}`
 resource; `docs/curator-brief.md` is the `zeromem_curate_brief` prompt. It is not a seventh tool.
 
 **Tests use a real store.** `server/src/test-support.ts` opens the engine in a temp directory;
@@ -240,7 +241,14 @@ note takes its sources' scope and cannot span two.
 the Server Card of `/mcp` and `app.ts` serves it with the AI Catalog at
 `/.well-known/ai-catalog.json` through `@cubicecho/mcp-discovery`'s `discoveryMiddleware`, mounted
 **ahead of every auth guard** because the documents are public: a card says `Authorization` is
-required when auth is on and never carries a token. The mDNS announcement (`_mcp._tcp`) follows
+required when auth is on and never carries a token. `/mcp` is mcp-host's door
+(`createMcpHttpHandler`), which answers the 2026-07-28 `server/discover` itself and serves 2025-era
+requests statelessly. `createMcpAuthMiddleware` lets through without a token only what mcp-host's
+`isKeylessDiscover` passes (a single 2026-07-28 `server/discover` POST; a wrong token counts as
+none), as the `public` scope, which never gets the brief or the curator surface. It reads the
+parsed body, so it runs after `express.json()`. The factory runs for that caller too, so it assumes
+none and declares its capabilities itself: `server/discover` holds only what the server declares,
+and nothing private belongs in it. The mDNS announcement (`_mcp._tcp`) follows
 `meta.discovery_config.lan_advertise` (default false, `PUT /api/settings/discovery`).
 `DiscoverySettingsStore` keeps the last value for `createAdvertiser`'s synchronous `isWanted` and
 calls `onChange` on every write, so a toggle applies without a restart; a loopback `HOST` is never
