@@ -163,8 +163,9 @@ Wire it to `SessionStart` next to the `Stop` hook above; Claude Code adds what a
     "command": "ZEROMEM_HOME=$HOME/mcp-zeromem/data zm --embedder none brief --scope-from-cwd" }] }] } }
 ```
 
-An MCP client gets it without a hook: the server's `initialize` response carries
-the brief of `ZEROMEM_SCOPE` as its `instructions`, dated, and the resource
+An MCP client gets it without a hook: the opening exchange (`initialize` for a
+2025-era client, `server/discover` for a 2026-07-28 one) carries the brief of
+`ZEROMEM_SCOPE` as its `instructions`, dated, to a caller holding the token, and the resource
 `zeromem://brief/{scope}` serves any other scope (`zeromem://brief/_` is the
 unscoped store's). The admin UI reads `GET /api/brief?scope=`. None of this is a
 seventh tool.
@@ -221,7 +222,7 @@ The same operations are on the REST API the UI uses (`/api/status`,
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `MCP_ZEROMEM_TOKEN` | — | Bearer token for `/mcp`. The HTTP server refuses to start without one unless `SECURE_LOCAL_NET=true` |
+| `MCP_ZEROMEM_TOKEN` | — | Bearer token for `/mcp`. The HTTP server refuses to start without one unless `SECURE_LOCAL_NET=true`. A 2026-07-28 `server/discover` is answered without it ([Network discovery](#network-discovery)) |
 | `SECURE_LOCAL_NET` | — | `true` disables auth: for a trusted network only |
 | `ZEROMEM_READ_ONLY` | `false` | Hide the write tools |
 | `ZEROMEM_RECALL_TEXT_LIMIT` | `2000` | Characters per turn before `format: text` clips and marks the cut; `max_chars` overrides it per call (100–20000) |
@@ -321,10 +322,13 @@ Both are public, with no token needed. They say whether `/mcp` needs a bearer
 token, but never carry one. Both come from
 [`@cubicecho/mcp-discovery`](https://github.com/cubicecho/mcp-discovery).
 
-`/mcp` itself answers the 2026-07-28 spec's `server/discover` without a token
-too: the protocol versions it speaks, its capabilities and its name. A caller
-with the token also gets the standing brief as `instructions`; one without it
-never does, and every other method still needs the token.
+`/mcp` itself answers one request without a token: a single 2026-07-28
+`server/discover` POST, so a client that found the server can ask what it is
+before it holds a token. The answer holds only what the server declares: the
+protocol versions it speaks, its capabilities, its name and version. A discover
+sent with a wrong token is answered the same way. A caller with the token also
+gets the standing brief as `instructions`; one without it never does. Every
+other request, a batch, a GET and a 2025-era request included, needs the token.
 
 **Advertise on the local network** (Settings → Network discovery, or
 `PUT /api/settings/discovery` with `{"lan_advertise": true}`; off by default)
