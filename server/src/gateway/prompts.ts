@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@cubicecho/mcp-host';
 import { z } from 'zod';
 
 /** Each prompt is a doc first; the prompt serves it verbatim so the two cannot drift. */
@@ -155,9 +155,9 @@ export function registerCuratorPrompts(server: McpServer, options: PromptOptions
   for (const prompt of PROMPTS) {
     server.registerPrompt(
       prompt.name,
-      { title: prompt.title, description: prompt.description, argsSchema: prompt.argsSchema },
+      { title: prompt.title, description: prompt.description, argsSchema: z.object(prompt.argsSchema) },
       (args: Record<string, string | undefined>) => {
-        const text = [doc(prompt.doc), prompt.thisRun(args ?? {}), options.readOnly ? READ_ONLY : null]
+        const text = [doc(prompt.doc), prompt.thisRun(args), options.readOnly ? READ_ONLY : null]
           .filter((part): part is string => part !== null)
           .join('\n\n');
         return { messages: [{ role: 'user' as const, content: { type: 'text' as const, text } }] };

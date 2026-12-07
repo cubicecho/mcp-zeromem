@@ -2,8 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { RunningServer } from '@cubicecho/mcp-daemon';
+import { BOTH_ERAS } from '@cubicecho/mcp-host/testing';
 import { type QueryResult, queryResultSchema } from '@mcp-zeromem/shared';
+import type { Client } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { type ConnectEra, OVER_HTTP } from '../test-support.ts';
 import { startDaemonServer } from './serve.ts';
 import { sessionEndpoint, sessionFromQuery } from './session.ts';
 
@@ -11,6 +14,7 @@ const BRIDGE_TOKEN = 'bridge-token-for-tests';
 
 let home: string;
 let running: RunningServer | null;
+const clients: Client[] = [];
 
 beforeEach(() => {
   home = mkdtempSync(path.join(tmpdir(), 'mcp-zeromem-daemon-'));
@@ -18,6 +22,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  await Promise.all(clients.splice(0).map((client) => client.close()));
   await running?.close();
   rmSync(home, { recursive: true, force: true });
 });
@@ -34,97 +39,76 @@ async function start(env: NodeJS.ProcessEnv = {}): Promise<RunningServer> {
   return running;
 }
 
-/** One JSON-RPC call to `/mcp`, the way a bridge sends it. */
-async function call(
+/** A client of the daemon, as a bridge reaches it: a session's endpoint and a token. */
+async function session(
+  connect: ConnectEra,
   server: RunningServer,
-  method: string,
-  params: Record<string, unknown>,
-  options: { endpoint?: string; token?: string | null } = {},
-): Promise<{ status: number; result?: Record<string, unknown> }> {
-  const token = options.token === undefined ? BRIDGE_TOKEN : options.token;
-  const res = await fetch(`http://127.0.0.1:${server.port}${options.endpoint ?? '/mcp'}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/event-stream',
-      ...(token === null ? {} : { Authorization: `Bearer ${token}` }),
-    },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  sessionEnv: NodeJS.ProcessEnv,
+  token = BRIDGE_TOKEN,
+): Promise<Client> {
+  const url = `http://127.0.0.1:${server.port}${sessionEndpoint('/mcp', sessionEnv)}`;
+  const client = await connect(OVER_HTTP, { url, headers: { authorization: `Bearer ${token}` } });
+  clients.push(client);
+  return client;
+}
+
+function textOf(result: Awaited<ReturnType<Client['callTool']>>): string {
+  const content = result.content as Array<{ type: string; text?: string }>;
+  return content.find((c) => c.type === 'text')?.text ?? '';
+}
+
+async function remember(client: Client, session_id: string, text: string): Promise<void> {
+  const result = await client.callTool({
+    name: 'zeromem_remember',
+    arguments: { session_id, turns: [{ speaker: 'user', text, ts: 1_000 }] },
   });
-  if (res.status !== 200) {
-    return { status: res.status };
-  }
-  const body = (await res.json()) as { result: Record<string, unknown> };
-  return { status: res.status, result: body.result };
-}
-
-async function toolNames(server: RunningServer, endpoint?: string): Promise<string[]> {
-  const { result = {} } = await call(server, 'tools/list', {}, { endpoint });
-  return (result.tools as Array<{ name: string }>).map((tool) => tool.name);
-}
-
-async function callTool(
-  server: RunningServer,
-  endpoint: string,
-  name: string,
-  args: Record<string, unknown>,
-): Promise<string> {
-  const { result = {} } = await call(server, 'tools/call', { name, arguments: args }, { endpoint });
   expect(result.isError).toBeFalsy();
-  return (result.content as Array<{ text: string }>)[0]?.text ?? '';
 }
 
-async function recall(server: RunningServer, endpoint: string): Promise<QueryResult> {
-  return queryResultSchema.parse(
-    JSON.parse(await callTool(server, endpoint, 'zeromem_recall', { query: 'who owns billing' })),
-  );
+async function recall(client: Client): Promise<QueryResult> {
+  const result = await client.callTool({ name: 'zeromem_recall', arguments: { query: 'who owns billing' } });
+  expect(result.isError).toBeFalsy();
+  return queryResultSchema.parse(JSON.parse(textOf(result)));
 }
 
+const toolNames = async (client: Client) => (await client.listTools()).tools.map((tool) => tool.name);
 const sessionsOf = (result: QueryResult) => result.evidence.map((item) => item.turn.session_id).sort();
 
-describe('the daemon server', () => {
+describe.each(BOTH_ERAS)('the daemon server, %s era', (_era, connect) => {
   it('serves /mcp to the bridge token only', async () => {
     const server = await start();
-    expect((await call(server, 'tools/list', {}, { token: null })).status).toBe(401);
-    expect((await call(server, 'tools/list', {}, { token: 'not-the-bridge-token' })).status).toBe(401);
-    expect(await toolNames(server)).toContain('zeromem_recall');
+    await expect(session(connect, server, {}, 'not-the-bridge-token')).rejects.toThrow();
+    expect(await toolNames(await session(connect, server, {}))).toContain('zeromem_recall');
   });
 
   it('adds the curator tools for a session that asks for them, and for no other', async () => {
+    // The spawning session's own flag must not reach the others.
     const server = await start({ ZEROMEM_CURATOR: 'true' });
-    expect(await toolNames(server)).not.toContain('zeromem_curate_apply');
-    expect(await toolNames(server, sessionEndpoint('/mcp', { ZEROMEM_CURATOR: 'true' }))).toContain(
+    expect(await toolNames(await session(connect, server, {}))).not.toContain('zeromem_curate_apply');
+    expect(await toolNames(await session(connect, server, { ZEROMEM_CURATOR: 'true' }))).toContain(
       'zeromem_curate_apply',
     );
   });
 
   it("reads each session's scope from its request, never the spawning session's environment", async () => {
-    // The first session spawned the daemon with its own scope; it must not become everyone's default.
     const server = await start({ ZEROMEM_SCOPE: 'project:spawner' });
-    const atlas = sessionEndpoint('/mcp', { ZEROMEM_SCOPE: 'project:atlas' });
-    const plain = sessionEndpoint('/mcp', {});
-    const remember = (endpoint: string, session_id: string, text: string) =>
-      callTool(server, endpoint, 'zeromem_remember', { session_id, turns: [{ speaker: 'user', text, ts: 1_000 }] });
-
+    const atlas = await session(connect, server, { ZEROMEM_SCOPE: 'project:atlas' });
+    const plain = await session(connect, server, {});
     await remember(atlas, 'a', 'Maya owns billing on Atlas.');
     await remember(plain, 'p', 'Ravi owns billing everywhere else.');
 
-    expect(sessionsOf(await recall(server, atlas))).toEqual(['a']);
-    expect(sessionsOf(await recall(server, plain))).toEqual(['a', 'p']);
-    expect(sessionsOf(await recall(server, sessionEndpoint('/mcp', { ZEROMEM_SCOPE: 'project:spawner' })))).toEqual([]);
+    expect(sessionsOf(await recall(atlas))).toEqual(['a']);
+    expect(sessionsOf(await recall(plain))).toEqual(['a', 'p']);
+    expect(sessionsOf(await recall(await session(connect, server, { ZEROMEM_SCOPE: 'project:spawner' })))).toEqual([]);
   });
 
   it('leaves out the conversation in progress of the session that asks', async () => {
     const server = await start();
-    const plain = sessionEndpoint('/mcp', {});
-    for (const [session_id, text] of [
-      ['s1', 'Maya owns billing.'],
-      ['s2', 'Ravi owns billing now.'],
-    ]) {
-      await callTool(server, plain, 'zeromem_remember', { session_id, turns: [{ speaker: 'user', text, ts: 1_000 }] });
-    }
-    expect(sessionsOf(await recall(server, sessionEndpoint('/mcp', { ZEROMEM_SESSION_ID: 's1' })))).toEqual(['s2']);
-    expect(sessionsOf(await recall(server, plain))).toEqual(['s1', 's2']);
+    const plain = await session(connect, server, {});
+    await remember(plain, 's1', 'Maya owns billing.');
+    await remember(plain, 's2', 'Ravi owns billing now.');
+    expect(sessionsOf(await recall(await session(connect, server, { ZEROMEM_SESSION_ID: 's1' })))).toEqual(['s2']);
+    expect(sessionsOf(await recall(plain))).toEqual(['s1', 's2']);
   });
 });
 

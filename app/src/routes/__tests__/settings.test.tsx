@@ -104,7 +104,10 @@ describe('SettingsPage', () => {
     const user = userEvent.setup();
 
     expect(await screen.findByText(/Re-embedding · 6 of 10 turns/)).toBeInTheDocument();
-    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '60');
+    const bar = screen.getByRole('progressbar', { name: 'Re-embedding progress' });
+    expect(bar).toHaveAttribute('aria-valuenow', '6');
+    expect(bar).toHaveAttribute('aria-valuemax', '10');
+    expect(bar).toHaveAttribute('aria-valuetext', '6 of 10 turns');
     expect(screen.getByText(/ZEROMEM_EMBEDDING_API_KEY is in use/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Test connection' }));

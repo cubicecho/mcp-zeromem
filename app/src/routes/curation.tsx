@@ -1,7 +1,6 @@
 import type { ActionRow, RunSummary, ScopeSummary } from '@mcp-zeromem/shared';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { useState } from 'react';
-import { toast } from 'sonner';
 import { CardLayout } from '@/components/card-layout';
 import { Combobox } from '@/components/combobox';
 import { ConfirmButton } from '@/components/confirm-button';
@@ -16,7 +15,7 @@ import { Undo2 } from '@/components/ui/icons';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { formatCount, formatDateTime, formatRelativeTime } from '@/lib/format';
+import { formatAgo, formatCount, formatDateTime } from '@/lib/format';
 import {
   useBrief,
   useCurationActions,
@@ -25,7 +24,7 @@ import {
   useServerStatus,
   useUndoCuration,
 } from '@/lib/queries';
-import { toastApiError } from '@/lib/toast';
+import { useToasts } from '@/lib/toast';
 
 export const Route = createFileRoute('/curation')({
   component: CurationPage,
@@ -125,7 +124,7 @@ function Runs({ readOnly }: { readOnly: boolean }) {
                     <div className="text-xs text-muted-foreground">{run.actor}</div>
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground" title={formatDateTime(run.ended_at)}>
-                    {formatRelativeTime(run.ended_at)}
+                    {formatAgo(run.ended_at, Date.now(), { style: 'narrow' })}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {formatCount(run.actions)}
@@ -169,6 +168,7 @@ function OpCounts({ run }: { run: RunSummary }) {
 }
 
 function RunDetail({ run, readOnly }: { run: RunSummary; readOnly: boolean }) {
+  const toasts = useToasts();
   const actions = useCurationActions(run.run_id);
   const undo = useUndoCuration();
   const live = run.actions - run.undone;
@@ -176,14 +176,14 @@ function RunDetail({ run, readOnly }: { run: RunSummary; readOnly: boolean }) {
   const undoAction = (row: ActionRow) =>
     undo.mutate(
       { action_id: row.id },
-      { onSuccess: () => toast.success(`Undid ${row.op} #${row.id}.`), onError: toastApiError },
+      { onSuccess: () => toasts.success(`Undid ${row.op} #${row.id}.`), onError: toasts.apiError },
     );
   const undoRun = () =>
     undo.mutate(
       { run_id: run.run_id },
       {
-        onSuccess: (report) => toast.success(`Undid ${formatCount(report.undone.length)} actions of ${run.run_id}.`),
-        onError: toastApiError,
+        onSuccess: (report) => toasts.success(`Undid ${formatCount(report.undone.length)} actions of ${run.run_id}.`),
+        onError: toasts.apiError,
       },
     );
 
@@ -237,7 +237,7 @@ function RunDetail({ run, readOnly }: { run: RunSummary; readOnly: boolean }) {
                   <TableCell className="align-top text-right">
                     {row.undone_at !== null ? (
                       <Badge variant="secondary" title={`by ${row.undone_by ?? 'unknown'}`}>
-                        undone {formatRelativeTime(row.undone_at)}
+                        undone {formatAgo(row.undone_at, Date.now(), { style: 'narrow' })}
                       </Badge>
                     ) : (
                       !readOnly &&
@@ -382,6 +382,7 @@ function clip(text: string): string {
 }
 
 function Entities({ readOnly }: { readOnly: boolean }) {
+  const toasts = useToasts();
   const entities = useCurationAliases();
   const undo = useUndoCuration();
 
@@ -398,7 +399,7 @@ function Entities({ readOnly }: { readOnly: boolean }) {
     }
     undo.mutate(
       { action_id: actionId },
-      { onSuccess: () => toast.success(`Removed ${label}.`), onError: toastApiError },
+      { onSuccess: () => toasts.success(`Removed ${label}.`), onError: toasts.apiError },
     );
   };
   const removeButton = (actionId: number | null, label: string) =>

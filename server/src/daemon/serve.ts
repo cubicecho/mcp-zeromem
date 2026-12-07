@@ -7,7 +7,7 @@ import { type Config, loadConfig } from '../config.ts';
 import { CuratorSettingsStore } from '../curator.ts';
 import { EmbedWorker } from '../engine/embed-worker.ts';
 import { ZeroMemEngine } from '../engine/index.ts';
-import { createMcpRouter } from '../gateway/routes.ts';
+import { createMcpGateway } from '../gateway/routes.ts';
 import { sessionFromQuery } from './session.ts';
 
 /** How the daemon's server is started. */
@@ -66,16 +66,13 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
   app.disable('x-powered-by');
   app.use(express.json({ limit: '16mb' }));
   const bridgeOnly = createAuthMiddleware(() => ({ enabled: true, token: options.bridgeToken }));
-  app.use(
-    '/mcp',
-    bridgeOnly,
-    createMcpRouter({
-      engine,
-      config,
-      curatorSettings: new CuratorSettingsStore(engine, config.curatorToken),
-      sessionOf: (req) => sessionFromQuery(req.query as Record<string, unknown>),
-    }),
-  );
+  const mcp = createMcpGateway({
+    engine,
+    config,
+    curatorSettings: new CuratorSettingsStore(engine, config.curatorToken),
+    sessionOf: (req) => sessionFromQuery(req.query as Record<string, unknown>),
+  });
+  app.use('/mcp', bridgeOnly, mcp.router);
 
   const server = await new Promise<Server>((resolve, reject) => {
     const listening = app.listen(options.port ?? 0, options.host ?? '127.0.0.1', (err?: Error) =>
@@ -92,6 +89,8 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
     port,
     close: async () => {
       server.close();
+      // Before the connections go, so in-flight exchanges end cleanly.
+      await mcp.close();
       server.closeAllConnections();
       await worker.stop();
     },

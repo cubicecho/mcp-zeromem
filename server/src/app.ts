@@ -18,7 +18,7 @@ import { discoveryEndpoints } from './discovery/endpoints.ts';
 import { DiscoverySettingsStore } from './discovery/settings.ts';
 import type { EmbedWorker } from './engine/embed-worker.ts';
 import type { ZeroMemEngine } from './engine/index.ts';
-import { createMcpRouter } from './gateway/routes.ts';
+import { createMcpGateway, type McpGateway } from './gateway/routes.ts';
 
 export interface AppDeps {
   engine: ZeroMemEngine;
@@ -33,6 +33,8 @@ export interface AppDeps {
   curatorSettings?: CuratorSettingsStore;
   /** The HTTP server passes its own, which knows the listen address and tells the advertiser; built from the engine by default. */
   discoverySettings?: DiscoverySettingsStore;
+  /** The HTTP server builds its own, to close it on shutdown; built from the engine and the curator settings by default. */
+  mcp?: McpGateway;
 }
 
 /**
@@ -71,7 +73,9 @@ export function buildApp(deps: AppDeps): express.Express {
     auth,
     createSettingsRouter({ engine, config, worker: deps.worker, curatorSettings, discoverySettings }),
   );
-  app.use('/mcp', mcpAuth, createMcpRouter({ engine, config, curatorSettings }));
+  // After express.json: the auth guard reads the parsed body to let a key-less server/discover through.
+  const mcp = deps.mcp ?? createMcpGateway({ engine, config, curatorSettings });
+  app.use('/mcp', mcpAuth, mcp.router);
 
   // Production: serve the built web UI with an SPA fallback for non-API GETs.
   const appDist = deps.appDistDir ?? path.resolve(import.meta.dirname, '../../app/dist');

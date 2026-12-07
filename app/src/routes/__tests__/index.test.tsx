@@ -51,7 +51,7 @@ describe('OverviewPage', () => {
 
     expect(await screen.findByText('12,345')).toBeInTheDocument();
     expect(screen.getByText('7')).toBeInTheDocument();
-    expect(screen.getByText('1h 02m')).toBeInTheDocument();
+    expect(screen.getByText('1h 2m')).toBeInTheDocument();
     expect(screen.getByText(/Store: \/data/)).toBeInTheDocument();
     expect(await screen.findByText('Turns per day')).toBeInTheDocument();
     expect(screen.getByText('Turns in the store')).toBeInTheDocument();
