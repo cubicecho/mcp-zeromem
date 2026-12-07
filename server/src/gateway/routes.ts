@@ -1,8 +1,9 @@
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
-import { Router } from 'express';
+import { type Request, Router } from 'express';
 import type { Scope } from '../auth.ts';
 import type { CuratorSettingsStore } from '../curator.ts';
+import type { SessionSettings } from '../daemon/session.ts';
 import { errorMessage } from '../errors.ts';
 import { createGatewayServer, type GatewayDeps } from './server.ts';
 
@@ -18,6 +19,12 @@ import { createGatewayServer, type GatewayDeps } from './server.ts';
  */
 export interface McpRouterDeps extends Omit<GatewayDeps, 'curator'> {
   curatorSettings: CuratorSettingsStore;
+  /**
+   * The settings the caller's session brings with each request, which replace
+   * the config's `scope`, `sessionId` and `curator`. Only the local daemon
+   * passes one: its stdio bridges are many sessions behind one process.
+   */
+  sessionOf?: (req: Request) => SessionSettings;
 }
 
 /** The curator tools are served to the curator scope, or to every caller when the settings say so. */
@@ -25,11 +32,14 @@ export function createMcpRouter(deps: McpRouterDeps): Router {
   const router = Router();
 
   router.all('/', async (req, res) => {
+    const session = deps.sessionOf?.(req);
+    const config = session ? { ...deps.config, ...session } : deps.config;
     const scope = (res.locals.scope as Scope | undefined) ?? 'default';
-    const curator = scope === 'curator' || (await deps.curatorSettings.config()).expose_to_all;
+    const curator =
+      scope === 'curator' || session?.curator === true || (await deps.curatorSettings.config()).expose_to_all;
     // Only `initialize` carries the server's instructions, so only it pays for the read.
-    const brief = isInitializeRequest(req.body) ? await deps.engine.brief(deps.config.scope ?? '') : null;
-    const server = createGatewayServer({ engine: deps.engine, config: deps.config, curator, brief });
+    const brief = isInitializeRequest(req.body) ? await deps.engine.brief(config.scope ?? '') : null;
+    const server = createGatewayServer({ engine: deps.engine, config, curator, brief });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

@@ -52,6 +52,50 @@ npm run build:native      # builds the addon; rerun after any Rust change
 SECURE_LOCAL_NET=true npm run dev
 ```
 
+### Over stdio, one daemon for every session
+
+The `mcp-zeromem` bin (`server/dist/cli.js`) is a stdio MCP server that does
+not open the store itself. It forwards to a local daemon that does, and the
+first session that needs the daemon starts it. Every session in every client
+shares that daemon, so the store's indexes are loaded once and the embedding
+worker runs once. The daemon outlives the sessions: the next session that
+opens finds it already warm.
+
+```json
+{ "mcpServers": { "zeromem": { "command": "node",
+    "args": ["/path/to/mcp-zeromem/server/dist/cli.js", "--data-dir", "/path/to/data"],
+    "env": { "ZEROMEM_SCOPE": "project:atlas" } } } }
+```
+
+| Command | Does |
+| --- | --- |
+| *(none)* | stdio, bridged to the daemon, which it starts when none runs |
+| `serve` | the daemon's server in the foreground (`--host`, `--port`) |
+| `daemon start` / `status` / `stop` | the daemon, detached, on 127.0.0.1 and a free port |
+
+`daemon` commands take the same `--data-dir` as the session, because the store
+picks the daemon: two data dirs, two daemons. The lock, state file and log are
+under `~/.local/state/mcp-zeromem/<hash of the data dir>/`, never in the data dir.
+
+- **What each session keeps for itself.** `ZEROMEM_SCOPE`, `ZEROMEM_SESSION_ID`
+  and `ZEROMEM_CURATOR` are read by each session and sent with each of its
+  requests, so two clients with different scopes share one daemon. Everything
+  else (the embedder, `ZEROMEM_READ_ONLY`, the text limit) belongs to the
+  daemon, and it comes from the environment of the session that started it.
+- **The daemon serves `/mcp` only**, to its bridges' token, on loopback. The
+  admin UI, `/api` and LAN discovery stay with the HTTP server (`npm start` or
+  Docker). Both can open the same data dir: the store is shared as it is with `zm`.
+- **It runs until `daemon stop`.** A session left open across a stop starts a
+  new daemon on its next request. A newer version's session replaces an older
+  daemon by itself.
+- **One host per data dir.** Don't point daemons on two machines at one data
+  dir on a network share: SQLite's WAL does not work over NFS or SMB, and each
+  machine's lock is local. On a second machine, bridge to the first one's
+  server instead: `mcp-zeromem --url http://host:3200/mcp --key $MCP_ZEROMEM_TOKEN`.
+
+`mcp-zeromem-stdio` (`npm run stdio`) is the older bin, which opens the store in
+its own process. It is kept for hosts that cannot run a background process.
+
 ## Writing to the store
 
 Three ways in, all landing in the same `./data/zeromem.db`:
