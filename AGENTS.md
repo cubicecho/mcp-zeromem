@@ -55,7 +55,8 @@ scripts/rank.sh large    # our ranked answers to the labeled queries, for `zm-ha
 # Build / run
 npm run build            # build:native → shared typecheck → server tsc → app vite build
 npm start                # node server/dist/index.js
-npm run stdio            # node server/dist/stdio.js (stdio MCP)
+npm run stdio:daemon     # node server/dist/cli.js: stdio MCP bridged to the shared daemon (started if needed)
+npm run stdio            # node server/dist/stdio.js (stdio MCP that opens the store itself)
 npm run curate           # node server/dist/curate.js: one curation run by a local model (dev: npm run dev:curate)
 npm run build:docker     # docker build -t mcp-zeromem .
 docker compose up        # ./data mounted at /data, port 3200 on the host
@@ -118,6 +119,16 @@ Tests and CI boots use `hash` so nothing downloads; `tests/common/mock_embedding
 endpoint for the remote tests. The model lives under `ZEROMEM_MODELS` (`<DATA_DIR>/models`;
 `target/models` in the Rust tests, cached in CI). `ZEROMEM_SKIP_ONNX=1` skips the ONNX halves of
 the reference-vector and eval tests.
+
+**stdio is a bridge; the daemon owns the store.** `server/src/cli.ts` (`mcp-zeromem`) runs on
+`@cubicecho/mcp-daemon`'s `runCli`. With no command, it bridges stdio to a local daemon, which the
+first session starts and which outlives the sessions. The daemon is `server/src/daemon/serve.ts`:
+`/mcp` plus the `EmbedWorker`, behind the bridge token only, with no `/api`, no UI and no mDNS. The
+daemon inherits the environment of whichever session spawned it, so `daemonConfig` clears `scope`,
+`sessionId` and `curator`. Each bridge puts its own values in the endpoint's query string
+(`daemon/session.ts`, both halves), and `createMcpRouter`'s `sessionOf` applies them per request.
+Absent means unset, never the daemon's own value. `cli.ts` imports the server lazily so a bridge
+never loads the addon. `stdio.ts` (`mcp-zeromem-stdio`) still opens the store directly.
 
 **Write tools are gated, not stubbed.** Under `ZEROMEM_READ_ONLY` the write tools are dropped from
 the listing entirely — an agent should never see a tool it cannot call.

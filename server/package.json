@@ -4,11 +4,13 @@
   "private": true,
   "type": "module",
   "bin": {
+    "mcp-zeromem": "dist/cli.js",
     "mcp-zeromem-stdio": "dist/stdio.js",
     "mcp-zeromem-curate": "dist/curate.js"
   },
   "scripts": {
     "dev": "DATA_DIR=../data PORT=3001 SECURE_LOCAL_NET=true node --env-file-if-exists=../.env --watch src/index.ts",
+    "dev:daemon": "DATA_DIR=../data node --env-file-if-exists=../.env src/cli.ts",
     "dev:stdio": "DATA_DIR=../data node --env-file-if-exists=../.env src/stdio.ts",
     "dev:curate": "DATA_DIR=../data node --env-file-if-exists=../.env src/curate.ts",
     "build": "tsc -p tsconfig.json",
@@ -16,11 +18,13 @@
   },
   "dependencies": {
     "@cubicecho/agent-core": "^4.24.0",
+    "@cubicecho/mcp-daemon": "^0.4.0",
     "@cubicecho/mcp-discovery": "^0.5.0",
     "@cubicecho/mcp-host": "^1.2.0",
     "@mcp-zeromem/native": "*",
     "@mcp-zeromem/shared": "*",
     "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/server": "^2.4.0",
     "bonjour-service": "^1.4.4",
     "express": "^5.2.1",
     "openai": "^6.49.0",
